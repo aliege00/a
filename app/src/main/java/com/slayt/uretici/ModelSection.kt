@@ -1,0 +1,301 @@
+package com.slayt.uretici
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Cihaz özeti, model seçimi, indirme, rozetler ve çalışma modu. */
+@Composable
+fun ModelSection(
+    state: PresentationUiState,
+    vm: PresentationViewModel,
+    chatRunning: Boolean,
+    onPick: () -> Unit,
+) {
+    HardwareCard(state)
+    ModelCard(
+        state = state,
+        vm = vm,
+        busy = state.running || state.regeneratingIndex != null || chatRunning,
+        onPick = onPick,
+    )
+}
+
+@Composable
+private fun HardwareCard(state: PresentationUiState) {
+    SectionCard(modifier = Modifier.animateContentSize()) {
+        CardTitle(stringResource(R.string.hardware_title))
+        VerticalGap(8)
+        val d = state.device
+        if (d == null) {
+            Text(stringResource(R.string.hardware_none), color = SlaytWhite.copy(alpha = 0.6f), fontSize = 14.sp)
+            return@SectionCard
+        }
+        MetricRow(stringResource(R.string.hardware_device), d.deviceName)
+        MetricRow(stringResource(R.string.hardware_ram), stringResource(R.string.value_gb, d.ramGb))
+        MetricRow(stringResource(R.string.hardware_cores), d.cores.toString())
+        MetricRow(stringResource(R.string.hardware_abi), d.abi)
+        MetricRow(stringResource(R.string.hardware_android), d.androidVersion)
+        MetricRow(stringResource(R.string.hardware_storage), formatBytes(d.freeStorageBytes))
+        VerticalGap(8)
+        ModelCatalog.byId(d.recommendedModelId)?.let { rec ->
+            Text(
+                text = stringResource(R.string.recommendation, rec.name),
+                color = SlaytBlue,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 18.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModelCard(
+    state: PresentationUiState,
+    vm: PresentationViewModel,
+    busy: Boolean,
+    onPick: () -> Unit,
+) {
+    SectionCard(modifier = Modifier.animateContentSize()) {
+        CardTitle(stringResource(R.string.model_title))
+        VerticalGap(8)
+        val name = state.modelName
+        if (name == null) {
+            Text(
+                text = stringResource(R.string.model_none),
+                color = SlaytWhite.copy(alpha = 0.6f),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            )
+        } else {
+            Text(text = name, color = SlaytWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 21.sp)
+            val size = state.modelSizeBytes
+            val profile = state.device
+            if (size != null && profile != null) {
+                val fit = profile.fit(size)
+                VerticalGap(4)
+                Text(
+                    text = "${formatBytes(size)} · ${fitText(fit)}",
+                    color = fitColor(fit),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
+            }
+            VerticalGap(4)
+            Text(
+                text = stringResource(R.string.backend_label, state.backendName),
+                color = SlaytWhite.copy(alpha = 0.6f),
+                fontSize = 12.sp,
+            )
+        }
+        VerticalGap(12)
+        PillButton(
+            text = stringResource(R.string.choose_model),
+            onClick = onPick,
+            enabled = !busy,
+        )
+        state.modelMessage?.let { msg ->
+            VerticalGap(8)
+            Text(text = msg, color = SlaytError, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+
+        VerticalGap(16)
+        MetricLabel(stringResource(R.string.mode_title))
+        VerticalGap(6)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            RunMode.entries.forEach { mode ->
+                PillButton(
+                    text = stringResource(modeLabel(mode)),
+                    onClick = { vm.setMode(mode) },
+                    enabled = !busy,
+                    selected = state.mode == mode,
+                )
+            }
+        }
+        VerticalGap(6)
+        val modeInfo = stringResource(
+            when (state.mode) {
+                RunMode.AUTO -> R.string.mode_auto_info
+                RunMode.CPU -> R.string.mode_cpu_info
+                RunMode.GPU -> R.string.mode_gpu_info
+            }
+        )
+        Text(text = modeInfo, color = SlaytWhite.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 17.sp)
+        state.modeNotice?.let { notice ->
+            VerticalGap(4)
+            Text(text = notice, color = SlaytError, fontSize = 12.sp, lineHeight = 17.sp)
+        }
+
+        VerticalGap(16)
+        MetricLabel(stringResource(R.string.catalog_title))
+        VerticalGap(6)
+        ModelCatalog.models.forEachIndexed { index, model ->
+            if (index > 0) Spacer(Modifier.height(8.dp))
+            CatalogRow(model, state, vm, enabled = !busy)
+        }
+    }
+}
+
+@Composable
+private fun CatalogRow(
+    model: CatalogModel,
+    state: PresentationUiState,
+    vm: PresentationViewModel,
+    enabled: Boolean,
+) {
+    val profile = state.device
+    val downloading = state.download?.takeIf { it.modelId == model.id }
+    val downloaded = model.id in state.downloadedIds
+    val selected = downloaded && state.modelName == model.fileName
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(SlaytBlack.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .padding(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = model.name,
+                color = SlaytWhite,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 19.sp,
+                modifier = Modifier.weight(1f),
+            )
+            if (profile != null && model.id == profile.recommendedModelId) {
+                Spacer(Modifier.width(8.dp))
+                PillBadge(text = stringResource(R.string.badge_recommended))
+            }
+        }
+        VerticalGap(4)
+        Text(
+            text = stringResource(R.string.catalog_meta, formatBytes(model.sizeBytes), model.license),
+            color = SlaytWhite.copy(alpha = 0.65f),
+            fontSize = 12.sp,
+        )
+        VerticalGap(2)
+        Text(
+            text = stringResource(model.noteRes),
+            color = SlaytWhite.copy(alpha = 0.65f),
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+        )
+        if (profile != null) {
+            val fit = profile.fit(model.sizeBytes)
+            VerticalGap(2)
+            Text(text = fitText(fit), color = fitColor(fit), fontSize = 12.sp, lineHeight = 17.sp)
+        }
+        VerticalGap(8)
+        if (downloading != null) {
+            val total = model.sizeBytes.coerceAtLeast(1)
+            val fraction = (downloading.doneBytes.toFloat() / total).coerceIn(0f, 1f)
+            if (downloading.phase == DownloadPhase.DOWNLOADING) {
+                Text(
+                    text = stringResource(
+                        R.string.download_progress,
+                        (fraction * 100).toInt(),
+                        formatBytes(downloading.doneBytes),
+                        formatBytes(total),
+                    ),
+                    color = SlaytWhite.copy(alpha = 0.8f),
+                    fontSize = 12.sp,
+                )
+                VerticalGap(6)
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                    color = SlaytBlue,
+                    trackColor = SlaytWhite.copy(alpha = 0.15f),
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.download_verifying),
+                    color = SlaytWhite.copy(alpha = 0.8f),
+                    fontSize = 12.sp,
+                )
+                VerticalGap(6)
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                    color = SlaytBlue,
+                    trackColor = SlaytWhite.copy(alpha = 0.15f),
+                )
+            }
+            VerticalGap(8)
+            PillButton(text = stringResource(R.string.download_cancel), onClick = vm::cancelDownload)
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (downloaded) {
+                    if (selected) {
+                        PillBadge(text = stringResource(R.string.model_selected))
+                    } else {
+                        PillButton(
+                            text = stringResource(R.string.model_select),
+                            onClick = { vm.selectCatalogModel(model.id) },
+                            enabled = enabled && state.download == null,
+                        )
+                    }
+                    PillButton(
+                        text = stringResource(R.string.model_delete),
+                        onClick = { vm.deleteModel(model.id) },
+                        enabled = enabled && state.download == null,
+                    )
+                } else {
+                    PillButton(
+                        text = stringResource(R.string.download),
+                        onClick = { vm.downloadModel(model.id) },
+                        enabled = state.download == null,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun modeLabel(mode: RunMode): Int = when (mode) {
+    RunMode.AUTO -> R.string.mode_auto
+    RunMode.CPU -> R.string.mode_cpu
+    RunMode.GPU -> R.string.mode_gpu
+}
+
+@Composable
+private fun fitText(fit: ModelFit): String = stringResource(
+    when (fit) {
+        ModelFit.COMPATIBLE -> R.string.badge_compatible
+        ModelFit.BORDERLINE -> R.string.badge_borderline
+        ModelFit.TOO_LARGE -> R.string.badge_too_large
+    }
+)
+
+private fun fitColor(fit: ModelFit): Color = when (fit) {
+    ModelFit.COMPATIBLE -> SlaytWhite.copy(alpha = 0.65f)
+    ModelFit.BORDERLINE -> SlaytBlue
+    ModelFit.TOO_LARGE -> SlaytError
+}

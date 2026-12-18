@@ -75,7 +75,12 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        ModelCard(state, picker::launch)
+        ModelSection(
+            state = state,
+            vm = vm,
+            chatRunning = chat.running,
+            onPick = { picker.launch(arrayOf("*/*")) },
+        )
         InputField(state, vm)
         PrimaryButton(
             text = stringResource(if (state.running) R.string.stop else R.string.run),
@@ -173,21 +178,6 @@ private fun ActivityCard(state: PresentationUiState) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ModelCard(state: PresentationUiState, onPick: (Array<String>) -> Unit) {
-    SectionCard {
-        MetricLabel(stringResource(R.string.model_title))
-        VerticalGap(6)
-        Text(text = state.modelName ?: stringResource(R.string.model_none), color = SlaytWhite, fontSize = 15.sp)
-        VerticalGap(12)
-        PillButton(
-            text = stringResource(R.string.choose_model),
-            onClick = { onPick(arrayOf("*/*")) },
-            enabled = !state.running,
-        )
     }
 }
 
@@ -328,14 +318,13 @@ private fun PreviewCard(
         VerticalGap(12)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val exportEnabled = !state.exporting && !state.running && state.regeneratingIndex == null
-            Button(
+            PillButton(
+                text = stringResource(R.string.export_pdf),
                 onClick = { onExportPdf("sunum.pdf") },
                 enabled = exportEnabled,
-                shape = RoundedCornerShape(50),
+                filled = true,
                 modifier = Modifier.weight(1f),
-            ) {
-                Text(stringResource(R.string.export_pdf))
-            }
+            )
             PillButton(
                 text = stringResource(R.string.export_pptx),
                 onClick = { onExportPptx("sunum.pptx") },
@@ -462,14 +451,12 @@ private fun SlideEditDialog(
             }
         },
         confirmButton = {
-            Button(
+            PillButton(
+                text = stringResource(R.string.slide_edit_save),
                 onClick = { onSave(title, bulletList, highlight) },
                 enabled = valid,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(containerColor = SlaytBlue, contentColor = SlaytWhite),
-            ) {
-                Text(stringResource(R.string.slide_edit_save))
-            }
+                filled = true,
+            )
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {

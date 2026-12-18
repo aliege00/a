@@ -30,6 +30,11 @@ interface InferenceBackend {
     fun close()
 }
 
+/** Bu derlemede bulunan hızlandırıcılar. CPU her zaman var; GPU deneyseldir ve bu derlemede yoktur. */
+object BackendSupport {
+    const val GPU_AVAILABLE = false
+}
+
 /** llama.cpp üzerinde yalnız CPU ile çalışan arka uç. */
 class LlamaCpuBackend : InferenceBackend {
     override val name: String = "llama.cpp · CPU"

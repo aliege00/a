@@ -13,8 +13,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.io.File
 import java.io.OutputStream
+import java.net.HttpURLConnection
 
 enum class Phase {
     IDLE,
@@ -41,9 +44,26 @@ data class Metrics(
     val threads: Int = 4,
 )
 
+enum class DownloadPhase { DOWNLOADING, VERIFYING }
+
+/** Süren model indirmesi. */
+data class DownloadState(
+    val modelId: String,
+    val doneBytes: Long,
+    val phase: DownloadPhase,
+)
+
 data class PresentationUiState(
     val modelUri: String? = null,
     val modelName: String? = null,
+    val modelSizeBytes: Long? = null,
+    val device: DeviceProfile? = null,
+    val mode: RunMode = RunMode.AUTO,
+    val backendName: String = "",
+    val modeNotice: String? = null,
+    val downloadedIds: Set<String> = emptySet(),
+    val download: DownloadState? = null,
+    val modelMessage: String? = null,
     val input: String = "",
     val running: Boolean = false,
     val modelLoaded: Boolean = false,
@@ -95,11 +115,20 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     private var cancelRequested = false
     private var lastNotes: String = ""
     private var activityId = 0
+    private val modelsDir: File = File(app.filesDir, MODELS_DIR)
+    private var downloadJob: Job? = null
+    @Volatile private var downloadCancelled = false
+    @Volatile private var downloadConnection: HttpURLConnection? = null
 
     private val _state = MutableStateFlow(
         PresentationUiState(
             modelUri = prefs.getString(KEY_URI, null),
             modelName = prefs.getString(KEY_NAME, null),
+            modelSizeBytes = prefs.getLong(KEY_SIZE, -1L).takeIf { it > 0 },
+            device = DeviceProfile.read(app),
+            mode = savedMode(),
+            backendName = backend.name,
+            downloadedIds = scanDownloaded(),
             input = app.getString(R.string.input_default),
         )
     )
@@ -108,32 +137,193 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     private val _chat = MutableStateFlow(ChatUiState())
     val chat: StateFlow<ChatUiState> = _chat.asStateFlow()
 
+    init {
+        // Silinmiş indirilmiş model kayıtlıysa seçimi temizle.
+        val uri = _state.value.modelUri
+        if (uri != null && uri.startsWith("file:")) {
+            val path = Uri.parse(uri).path
+            if (path == null || !File(path).exists()) {
+                prefs.edit().remove(KEY_URI).remove(KEY_NAME).remove(KEY_SIZE).apply()
+                _state.update { it.copy(modelUri = null, modelName = null, modelSizeBytes = null) }
+            }
+        }
+    }
+
     fun onInputChange(value: String) {
         _state.update { it.copy(input = value) }
     }
 
     /** Dosya seçiciden gelen model URI'sini kaydeder; kalıcı okuma izni alır. */
     fun selectModel(uri: Uri) {
-        try {
-            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
-            // Bazı sağlayıcılar kalıcı izin vermez; oturum boyunca çalışır.
+        if (busy()) return
+        if (uri.scheme == "content") {
+            try {
+                app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Bazı sağlayıcılar kalıcı izin vermez; oturum boyunca çalışır.
+            }
         }
         val name = displayName(uri) ?: uri.lastPathSegment ?: "model.gguf"
-        val uriStr = uri.toString()
+        applySelection(uri.toString(), name, fileSize(uri))
+    }
 
+    /** Model seçimini kaydeder ve önceki üretim sonuçlarını temizler. */
+    private fun applySelection(uriStr: String, name: String, sizeBytes: Long?) {
+        if (busy()) return
         if (loadedUri != null && loadedUri != uriStr) {
             backend.close()
             loadedUri = null
         }
-        prefs.edit().putString(KEY_URI, uriStr).putString(KEY_NAME, name).apply()
+        prefs.edit().putString(KEY_URI, uriStr).putString(KEY_NAME, name).putLong(KEY_SIZE, sizeBytes ?: -1L).apply()
 
         _state.update {
             it.copy(
                 modelUri = uriStr,
                 modelName = name,
+                modelSizeBytes = sizeBytes,
                 modelLoaded = loadedUri == uriStr,
+                modelMessage = null,
             ).clearedRun()
+        }
+    }
+
+    /** Çalışma modunu kaydeder; yeni arka uç bir sonraki model yüklemesinde devreye girer. */
+    fun setMode(mode: RunMode) {
+        if (_state.value.mode == mode || busy()) return
+        prefs.edit().putString(KEY_MODE, mode.name).apply()
+        backend.close()
+        loadedUri = null
+        _state.update { it.copy(mode = mode, modelLoaded = false, modeNotice = null) }
+    }
+
+    /** Katalogdan indirilmiş bir modeli seçer. */
+    fun selectCatalogModel(modelId: String) {
+        val model = ModelCatalog.byId(modelId) ?: return
+        val file = ModelDownloader.file(modelsDir, model)
+        if (!file.exists() || file.length() != model.sizeBytes) return
+        applySelection(Uri.fromFile(file).toString(), model.fileName, model.sizeBytes)
+    }
+
+    /** Katalog modelini indirir; bitince SHA-256 doğrulanır ve model seçilir. */
+    fun downloadModel(modelId: String) {
+        val model = ModelCatalog.byId(modelId) ?: return
+        if (_state.value.download != null) return
+        val target = ModelDownloader.file(modelsDir, model)
+        if (target.exists() && target.length() == model.sizeBytes) {
+            _state.update { it.copy(downloadedIds = it.downloadedIds + modelId) }
+            selectCatalogModel(modelId)
+            return
+        }
+
+        val part = ModelDownloader.partFile(modelsDir, model)
+        val existing = if (part.exists()) part.length() else 0L
+        val needed = (model.sizeBytes - existing).coerceAtLeast(0) + STORAGE_MARGIN
+        val profile = DeviceProfile.read(app)
+        if (profile.freeStorageBytes < needed) {
+            _state.update {
+                it.copy(
+                    device = profile,
+                    modelMessage = app.getString(
+                        R.string.download_storage_error,
+                        formatBytes(needed),
+                        formatBytes(profile.freeStorageBytes),
+                    ),
+                )
+            }
+            return
+        }
+
+        downloadCancelled = false
+        _state.update {
+            it.copy(
+                device = profile,
+                download = DownloadState(modelId, existing, DownloadPhase.DOWNLOADING),
+                modelMessage = null,
+            )
+        }
+        downloadJob = viewModelScope.launch(Dispatchers.IO) {
+            var succeeded = false
+            try {
+                ModelDownloader.download(
+                    url = model.url,
+                    target = target,
+                    expectedSha256 = model.sha256,
+                    isCancelled = { downloadCancelled },
+                    onConnection = { downloadConnection = it },
+                    onProgress = { bytes ->
+                        _state.update { s ->
+                            if (s.download?.modelId == modelId) {
+                                s.copy(download = DownloadState(modelId, bytes, DownloadPhase.DOWNLOADING))
+                            } else s
+                        }
+                    },
+                    onVerifying = {
+                        _state.update { s ->
+                            if (s.download?.modelId == modelId) {
+                                s.copy(download = DownloadState(modelId, model.sizeBytes, DownloadPhase.VERIFYING))
+                            } else s
+                        }
+                    },
+                )
+                succeeded = true
+            } catch (_: ModelDownloader.CancelledException) {
+                // İptal: kalan parça korunur, sonraki deneme kaldığı yerden sürer.
+            } catch (t: Throwable) {
+                if (!downloadCancelled) {
+                    _state.update {
+                        it.copy(modelMessage = app.getString(R.string.download_failed, t.message ?: t.javaClass.simpleName))
+                    }
+                }
+            } finally {
+                downloadConnection = null
+                downloadJob = null
+                _state.update { s ->
+                    if (s.download?.modelId != modelId) s
+                    else s.copy(
+                        download = null,
+                        downloadedIds = if (succeeded) s.downloadedIds + modelId else s.downloadedIds,
+                        device = DeviceProfile.read(app),
+                    )
+                }
+            }
+            if (succeeded) selectCatalogModel(modelId)
+        }
+    }
+
+    /** Sürdürülebilir indirmeyi durdurur; yarım dosya sonraki deneme için kalır. */
+    fun cancelDownload() {
+        downloadCancelled = true
+        downloadConnection?.disconnect()
+        downloadJob?.cancel()
+    }
+
+    /** İndirilmiş modeli ve yarım parçayı siler; seçiliyse seçimi temizler. */
+    fun deleteModel(modelId: String) {
+        val model = ModelCatalog.byId(modelId) ?: return
+        if (busy() || _state.value.download != null) return
+        val file = ModelDownloader.file(modelsDir, model)
+        val uri = Uri.fromFile(file).toString()
+        file.delete()
+        ModelDownloader.partFile(modelsDir, model).delete()
+        if (_state.value.modelUri == uri) {
+            backend.close()
+            loadedUri = null
+            prefs.edit().remove(KEY_URI).remove(KEY_NAME).remove(KEY_SIZE).apply()
+            _state.update {
+                it.copy(
+                    modelUri = null,
+                    modelName = null,
+                    modelSizeBytes = null,
+                    modelLoaded = false,
+                    modelMessage = null,
+                ).clearedRun()
+            }
+        }
+        _state.update {
+            it.copy(
+                downloadedIds = it.downloadedIds - modelId,
+                device = DeviceProfile.read(app),
+            )
         }
     }
 
@@ -166,6 +356,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                     return@launch
                 }
                 end(loadStep, app.getString(R.string.activity_model_ready))
+                _state.value.modeNotice?.let { note(it, ActivityStatus.NOTE) }
 
                 val usage = Usage()
 
@@ -274,6 +465,12 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     private fun ensureModelLoaded(uriStr: String, threads: Int): Boolean {
         if (loadedUri == uriStr) return true
 
+        // GPU bu derlemede yok; GPU seçiliyse CPU'ya düşülür ve kullanıcıya bildirilir.
+        val notice = if (_state.value.mode == RunMode.GPU && !BackendSupport.GPU_AVAILABLE) {
+            app.getString(R.string.mode_gpu_fallback)
+        } else null
+        _state.update { it.copy(modeNotice = notice) }
+
         val pfd = app.contentResolver.openFileDescriptor(Uri.parse(uriStr), "r")
             ?: throw IllegalStateException("Dosya açılamadı")
         val fd = pfd.detachFd()
@@ -296,6 +493,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         _state.update {
             it.copy(
                 modelLoaded = true,
+                backendName = backend.name,
                 metrics = it.metrics.copy(loadMs = loadMs),
             )
         }
@@ -693,6 +891,38 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
 
     private fun threads(): Int = minOf(4, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
 
+    /** Üretim veya sohbet sürüyorsa model ayarları kilitlenir. */
+    private fun busy(): Boolean {
+        val s = _state.value
+        return s.running || s.regeneratingIndex != null || _chat.value.running
+    }
+
+    private fun savedMode(): RunMode {
+        val saved = prefs.getString(KEY_MODE, RunMode.AUTO.name)
+        return RunMode.entries.firstOrNull { it.name == saved } ?: RunMode.AUTO
+    }
+
+    private fun scanDownloaded(): Set<String> =
+        ModelCatalog.models.filter { model ->
+            val file = ModelDownloader.file(modelsDir, model)
+            file.exists() && file.length() == model.sizeBytes
+        }.map { it.id }.toSet()
+
+    /** Seçilen dosyanın boyutunu öğrenir; bilinmiyorsa null döner. */
+    private fun fileSize(uri: Uri): Long? {
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File) ?: return null
+            return file.length().takeIf { it > 0 }
+        }
+        return try {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).takeIf { it > 0 } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun displayName(uri: Uri): String? {
         return try {
             app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
@@ -712,6 +942,10 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         const val PREFS = "slayt_proto"
         const val KEY_URI = "model_uri"
         const val KEY_NAME = "model_name"
+        const val KEY_SIZE = "model_size"
+        const val KEY_MODE = "run_mode"
+        const val MODELS_DIR = "models"
+        const val STORAGE_MARGIN = 200L * 1024 * 1024
         const val CONTEXT_SIZE = 2048
         const val CHAT_TOKENS = 320
         const val CHAT_BUDGET_CHARS = 3000

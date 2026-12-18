@@ -2,14 +2,54 @@
 <resources>
     <string name="app_name">Mobil Slayt Üretici</string>
 
-    <string name="screen_subtitle">Adım 3 · Düzenleme ve arayüz</string>
+    <string name="screen_subtitle">Adım 4 · Model yönetimi</string>
 
     <string name="tab_presentation">Sunum</string>
     <string name="tab_chat">Sohbet</string>
 
-    <string name="model_title">Model dosyası</string>
-    <string name="model_none">Henüz model seçilmedi. GGUF dosyasını seç (öneri: Qwen2.5-1.5B-Instruct, Q4_K_M).</string>
-    <string name="choose_model">Model Seç (.gguf)</string>
+    <string name="model_title">Model</string>
+    <string name="model_none">Henüz model seçilmedi. Aşağıdan indir veya cihazından bir GGUF dosyası seç.</string>
+    <string name="choose_model">Cihazdan Model Seç (.gguf)</string>
+    <string name="backend_label">Arka uç: %1$s</string>
+
+    <string name="hardware_title">Cihaz ve donanım</string>
+    <string name="hardware_none">Cihaz bilgisi okunamadı.</string>
+    <string name="hardware_device">Cihaz</string>
+    <string name="hardware_ram">RAM</string>
+    <string name="hardware_cores">Çekirdek</string>
+    <string name="hardware_abi">Mimari</string>
+    <string name="hardware_android">Android</string>
+    <string name="hardware_storage">Boş depolama</string>
+    <string name="value_gb">%1$.1f GB</string>
+    <string name="recommendation">Öneri: %1$s</string>
+
+    <string name="badge_recommended">Önerilen</string>
+    <string name="badge_compatible">Uyumlu</string>
+    <string name="badge_borderline">Sınırda – kısa slayt önerilir</string>
+    <string name="badge_too_large">Büyük dosya – kasma/ısı riski</string>
+
+    <string name="mode_title">Çalışma modu</string>
+    <string name="mode_auto">Otomatik</string>
+    <string name="mode_cpu">CPU</string>
+    <string name="mode_gpu">GPU (Deneysel)</string>
+    <string name="mode_auto_info">Otomatik: doğrulanmış hızlandırıcı yoksa CPU kullanılır.</string>
+    <string name="mode_cpu_info">En kararlı mod.</string>
+    <string name="mode_gpu_info">Deneysel. Çalışmazsa CPU moduna düşer.</string>
+    <string name="mode_gpu_fallback">Seçilen hızlandırıcı bu model/cihazda çalışmadı, CPU moduna geçildi.</string>
+
+    <string name="catalog_title">İndirilebilir modeller</string>
+    <string name="catalog_05b_note">Hafif ve hızlı. Düşük RAM\'li cihazlar için.</string>
+    <string name="catalog_15b_note">Daha iyi Türkçe ve içerik kalitesi. Varsayılan test modeli.</string>
+    <string name="catalog_meta">%1$s · Lisans: %2$s</string>
+    <string name="download">İndir</string>
+    <string name="download_cancel">İptal</string>
+    <string name="download_progress">İndiriliyor… %%%1$d (%2$s / %3$s)</string>
+    <string name="download_verifying">Doğrulanıyor…</string>
+    <string name="download_failed">İndirme başarısız: %1$s</string>
+    <string name="download_storage_error">Boş alan yetersiz: en az %1$s gerekli, %2$s var.</string>
+    <string name="model_select">Seç</string>
+    <string name="model_selected">Seçili</string>
+    <string name="model_delete">Sil</string>
 
     <string name="input_label">Konu veya notlar</string>
     <string name="input_default">Güneş sisteminin gezegenleri</string>

@@ -96,17 +96,13 @@ fun ChatTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            Button(
+            PillButton(
+                text = stringResource(if (chat.running) R.string.chat_stop else R.string.chat_send),
                 onClick = { if (chat.running) vm.cancelChat() else vm.sendChat() },
                 enabled = chat.running || (chat.input.isNotBlank() && hasModel && !state.running),
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (chat.running) SlaytNavy else SlaytBlue,
-                    contentColor = SlaytWhite,
-                ),
-            ) {
-                Text(stringResource(if (chat.running) R.string.chat_stop else R.string.chat_send))
-            }
+                filled = true,
+                active = chat.running,
+            )
         }
     }
 }

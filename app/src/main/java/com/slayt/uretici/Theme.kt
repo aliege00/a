@@ -14,6 +14,9 @@ val SlaytBlack = Color(0xFF000000)
 val SlaytWhite = Color(0xFFFFFFFF)
 val SlaytError = Color(0xFFFF6B6B)
 
+/** Tüm pill butonlar ve etiketler için ortak köşe şekli. */
+val PillShape = RoundedCornerShape(50)
+
 private val SlaytColors = darkColorScheme(
     primary = SlaytBlue,
     onPrimary = SlaytWhite,

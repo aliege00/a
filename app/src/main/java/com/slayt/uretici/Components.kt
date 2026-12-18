@@ -1,5 +1,6 @@
 package com.slayt.uretici
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +82,7 @@ fun PrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(50),
+        shape = PillShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = if (active) SlaytNavy else SlaytBlue,
             contentColor = SlaytWhite,
@@ -92,16 +93,56 @@ fun PrimaryButton(
     }
 }
 
+/**
+ * Ortak pill buton. Varsayılanı çerçeveli; [filled] dolgulu, [selected] seçili, [active] süren işlem.
+ * Seçili buton tıklanmaz (zaten etkin seçenek).
+ */
 @Composable
 fun PillButton(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    filled: Boolean = false,
+    selected: Boolean = false,
+    active: Boolean = false,
 ) {
-    OutlinedButton(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(50), modifier = modifier) {
-        Text(text = text)
+    val solid = filled || selected
+    val container = when {
+        selected -> SlaytBlue
+        filled -> if (active) SlaytNavy else SlaytBlue
+        else -> Color.Transparent
     }
+    val content = if (enabled || selected) SlaytWhite else SlaytWhite.copy(alpha = 0.4f)
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled && !selected,
+        shape = PillShape,
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = container,
+            contentColor = content,
+            disabledContainerColor = container,
+            disabledContentColor = content,
+        ),
+        border = if (solid) null else BorderStroke(1.dp, SlaytWhite.copy(alpha = if (enabled) 0.3f else 0.15f)),
+        modifier = modifier,
+    ) {
+        Text(text = text, fontWeight = if (solid) FontWeight.SemiBold else FontWeight.Normal)
+    }
+}
+
+/** Küçük pill etiket (ör. "Önerilen", "Seçili"). */
+@Composable
+fun PillBadge(text: String, modifier: Modifier = Modifier, highlighted: Boolean = true) {
+    Text(
+        text = text,
+        color = SlaytWhite,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = modifier
+            .background(if (highlighted) SlaytBlue else SlaytNavy, PillShape)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
