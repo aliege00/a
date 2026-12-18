@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mobil Slayt Üretici</string>
+
+    <string name="screen_subtitle">Adım 2 · Önizleme, dışa aktarma, sohbet</string>
+
+    <string name="tab_presentation">Sunum</string>
+    <string name="tab_chat">Sohbet</string>
+
+    <string name="model_title">Model dosyası</string>
+    <string name="model_none">Henüz model seçilmedi. GGUF dosyasını seç (öneri: Qwen2.5-1.5B-Instruct, Q4_K_M).</string>
+    <string name="choose_model">Model Seç (.gguf)</string>
+
+    <string name="input_label">Konu veya notlar</string>
+    <string name="input_default">Güneş sisteminin gezegenleri</string>
+
+    <string name="run">Sunum Oluştur</string>
+    <string name="stop">Durdur</string>
+
+    <string name="status_loading">Model yükleniyor…</string>
+    <string name="status_summarizing">Uzun notlar özetleniyor…</string>
+    <string name="status_drafting">Taslak hazırlanıyor…</string>
+    <string name="status_slides">Slayt %1$d/%2$d üretiliyor…</string>
+    <string name="status_cancelled">Üretim durduruldu. Üretilen slaytlar korunur.</string>
+    <string name="status_load_failed">Model yüklenemedi. Dosya bir GGUF modeli mi ve boş alan yeterli mi?</string>
+    <string name="error_prefix">Hata: %1$s</string>
+
+    <string name="metrics_title">Ölçüm</string>
+    <string name="metric_load">Model yükleme</string>
+    <string name="metric_prompt">İstem süresi</string>
+    <string name="metric_first_token">İlk token</string>
+    <string name="metric_total">Toplam süre</string>
+    <string name="metric_speed">Hız</string>
+    <string name="metric_tokens">Üretilen token</string>
+    <string name="metric_retries">Yeniden deneme</string>
+    <string name="metric_fallbacks">Yedek slayt</string>
+    <string name="metric_threads">CPU iş parçacığı</string>
+    <string name="value_ms">%1$d ms</string>
+    <string name="value_speed">%1$.1f token/sn</string>
+    <string name="value_none">—</string>
+
+    <string name="live_title">Canlı çıktı</string>
+
+    <string name="preview_title">Önizleme</string>
+    <string name="preview_counter">%1$d / %2$d</string>
+    <string name="preview_prev">‹ Önceki</string>
+    <string name="preview_next">Sonraki ›</string>
+    <string name="preview_empty">Slaytlar oluşunca burada görünür.</string>
+    <string name="overflow_info">Taşma koruması: %1$d slayt %2$d sayfaya bölündü.</string>
+    <string name="export_pdf">PDF Kaydet</string>
+    <string name="export_pptx">PPTX Kaydet</string>
+    <string name="export_done">Dosya kaydedildi.</string>
+    <string name="export_failed">Dışa aktarma başarısız: %1$s</string>
+
+    <string name="chat_empty">Bir mesaj yaz ve gönder. Model aynı dilde yanıtlar.</string>
+    <string name="chat_input">Mesaj</string>
+    <string name="chat_send">Gönder</string>
+    <string name="chat_stop">Durdur</string>
+    <string name="chat_waiting">Yanıt yazılıyor…</string>
+</resources>

@@ -1,0 +1,211 @@
+package com.slayt.uretici
+
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * Sayfaları kendi ürettiğimiz OOXML ile PPTX dosyasına yazar.
+ * 1280x720 tasarım birimi = 13.333 x 7.5 inç sunum (1 birim = 9525 EMU).
+ */
+object PptxExporter {
+    private const val EMU = 9525L
+    private const val NS_A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    private const val NS_R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    private const val NS_P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    private const val REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+    private const val CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
+    private const val XML_HEAD = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+
+    fun write(pages: List<FittedSlide>, out: OutputStream) {
+        if (pages.isEmpty()) return
+        val zip = ZipOutputStream(out)
+
+        fun put(name: String, content: String) {
+            zip.putNextEntry(ZipEntry(name))
+            zip.write(content.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+
+        put("[Content_Types].xml", contentTypes(pages.size))
+        put("_rels/.rels", rootRels())
+        put("ppt/presentation.xml", presentation(pages.size))
+        put("ppt/_rels/presentation.xml.rels", presentationRels(pages.size))
+        put("ppt/slideMasters/slideMaster1.xml", slideMaster())
+        put("ppt/slideMasters/_rels/slideMaster1.xml.rels", slideMasterRels())
+        put("ppt/slideLayouts/slideLayout1.xml", slideLayout())
+        put("ppt/slideLayouts/_rels/slideLayout1.xml.rels", slideLayoutRels())
+        put("ppt/theme/theme1.xml", theme())
+
+        pages.forEachIndexed { i, page ->
+            val n = i + 1
+            put("ppt/slides/slide$n.xml", slideXml(page))
+            put(
+                "ppt/slides/_rels/slide$n.xml.rels",
+                "$XML_HEAD<Relationships xmlns=\"$REL_NS\">" +
+                    "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>" +
+                    "</Relationships>",
+            )
+        }
+        zip.finish()
+        zip.flush()
+    }
+
+    private fun contentTypes(slideCount: Int): String {
+        val slides = (1..slideCount).joinToString("") {
+            "<Override PartName=\"/ppt/slides/slide$it.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>"
+        }
+        return "$XML_HEAD<Types xmlns=\"$CT_NS\">" +
+            "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+            "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+            "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>" +
+            "<Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>" +
+            "<Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>" +
+            "<Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>" +
+            slides +
+            "</Types>"
+    }
+
+    private fun rootRels(): String =
+        "$XML_HEAD<Relationships xmlns=\"$REL_NS\">" +
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/>" +
+            "</Relationships>"
+
+    private fun presentation(slideCount: Int): String {
+        val ids = (1..slideCount).joinToString("") { "<p:sldId id=\"${255 + it}\" r:id=\"rId${it + 1}\"/>" }
+        return "$XML_HEAD<p:presentation xmlns:a=\"$NS_A\" xmlns:r=\"$NS_R\" xmlns:p=\"$NS_P\">" +
+            "<p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst>" +
+            "<p:sldIdLst>$ids</p:sldIdLst>" +
+            "<p:sldSz cx=\"12192000\" cy=\"6858000\"/>" +
+            "<p:notesSz cx=\"6858000\" cy=\"9144000\"/>" +
+            "</p:presentation>"
+    }
+
+    private fun presentationRels(slideCount: Int): String {
+        val slides = (1..slideCount).joinToString("") {
+            "<Relationship Id=\"rId${it + 1}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide$it.xml\"/>"
+        }
+        return "$XML_HEAD<Relationships xmlns=\"$REL_NS\">" +
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/>" +
+            slides +
+            "</Relationships>"
+    }
+
+    private fun slideMaster(): String =
+        "$XML_HEAD<p:sldMaster xmlns:a=\"$NS_A\" xmlns:r=\"$NS_R\" xmlns:p=\"$NS_P\">" +
+            "<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>" +
+            spTree("") +
+            "</p:cSld>" +
+            "<p:clrMap bg1=\"dk1\" tx1=\"lt1\" bg2=\"dk2\" tx2=\"lt2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/>" +
+            "<p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst>" +
+            "</p:sldMaster>"
+
+    private fun slideMasterRels(): String =
+        "$XML_HEAD<Relationships xmlns=\"$REL_NS\">" +
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>" +
+            "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme\" Target=\"../theme/theme1.xml\"/>" +
+            "</Relationships>"
+
+    private fun slideLayout(): String =
+        "$XML_HEAD<p:sldLayout xmlns:a=\"$NS_A\" xmlns:r=\"$NS_R\" xmlns:p=\"$NS_P\" type=\"blank\" preserve=\"1\">" +
+            "<p:cSld name=\"Blank\">" +
+            spTree("") +
+            "</p:cSld>" +
+            "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>" +
+            "</p:sldLayout>"
+
+    private fun slideLayoutRels(): String =
+        "$XML_HEAD<Relationships xmlns=\"$REL_NS\">" +
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/>" +
+            "</Relationships>"
+
+    private fun theme(): String {
+        val fills = "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>".repeat(3)
+        val lines = ("<a:ln w=\"9525\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\">" +
+            "<a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:prstDash val=\"solid\"/></a:ln>").repeat(3)
+        val effects = "<a:effectStyle><a:effectLst/></a:effectStyle>".repeat(3)
+        return "$XML_HEAD<a:theme xmlns:a=\"$NS_A\" name=\"Slayt\">" +
+            "<a:themeElements>" +
+            "<a:clrScheme name=\"Slayt\">" +
+            "<a:dk1><a:srgbClr val=\"000000\"/></a:dk1><a:lt1><a:srgbClr val=\"FFFFFF\"/></a:lt1>" +
+            "<a:dk2><a:srgbClr val=\"0E2A52\"/></a:dk2><a:lt2><a:srgbClr val=\"F2F2F2\"/></a:lt2>" +
+            "<a:accent1><a:srgbClr val=\"2F7DF6\"/></a:accent1><a:accent2><a:srgbClr val=\"0E2A52\"/></a:accent2>" +
+            "<a:accent3><a:srgbClr val=\"8BB8FF\"/></a:accent3><a:accent4><a:srgbClr val=\"5A6B85\"/></a:accent4>" +
+            "<a:accent5><a:srgbClr val=\"A6C8FF\"/></a:accent5><a:accent6><a:srgbClr val=\"334E7A\"/></a:accent6>" +
+            "<a:hlink><a:srgbClr val=\"2F7DF6\"/></a:hlink><a:folHlink><a:srgbClr val=\"8BB8FF\"/></a:folHlink>" +
+            "</a:clrScheme>" +
+            "<a:fontScheme name=\"Slayt\">" +
+            "<a:majorFont><a:latin typeface=\"Arial\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont>" +
+            "<a:minorFont><a:latin typeface=\"Arial\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont>" +
+            "</a:fontScheme>" +
+            "<a:fmtScheme name=\"Slayt\">" +
+            "<a:fillStyleLst>$fills</a:fillStyleLst>" +
+            "<a:lnStyleLst>$lines</a:lnStyleLst>" +
+            "<a:effectStyleLst>$effects</a:effectStyleLst>" +
+            "<a:bgFillStyleLst>$fills</a:bgFillStyleLst>" +
+            "</a:fmtScheme>" +
+            "</a:themeElements>" +
+            "</a:theme>"
+    }
+
+    private fun spTree(shapes: String): String =
+        "<p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>" +
+            "<p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/>" +
+            "<a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>" +
+            shapes +
+            "</p:spTree>"
+
+    private fun slideXml(page: FittedSlide): String {
+        val shapes = StringBuilder()
+        var id = 2
+        shapes.append(rectShape(id++, SlideStyle.BAR_X, SlideStyle.BAR_Y, SlideStyle.BAR_W, SlideStyle.BAR_H, hex(SlideStyle.BLUE)))
+        for (b in page.blocks) {
+            val sz = (b.fontSize * 0.75f * 100).toInt() // tasarım px -> punto (96 dpi -> 72 pt)
+            val algn = when (b.align) {
+                TextBlock.CENTER -> "ctr"
+                TextBlock.RIGHT -> "r"
+                else -> "l"
+            }
+            val bold = if (b.bold) "1" else "0"
+            val color = hex(b.color)
+            val paras = b.lines.joinToString("") { line ->
+                "<a:p><a:pPr algn=\"$algn\"/><a:r>" +
+                    "<a:rPr lang=\"tr-TR\" sz=\"$sz\" b=\"$bold\" dirty=\"0\">" +
+                    "<a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill><a:latin typeface=\"Arial\"/>" +
+                    "</a:rPr><a:t>${escape(line)}</a:t></a:r></a:p>"
+            }
+            shapes.append(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"$id\" name=\"Text $id\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>" +
+                    "<p:spPr><a:xfrm><a:off x=\"${(b.x * EMU).toLong()}\" y=\"${(b.y * EMU).toLong()}\"/>" +
+                    "<a:ext cx=\"${(b.w * EMU).toLong()}\" cy=\"${(b.h * EMU).toLong()}\"/></a:xfrm>" +
+                    "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr>" +
+                    "<p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"t\"><a:noAutofit/></a:bodyPr>" +
+                    "<a:lstStyle/>$paras</p:txBody></p:sp>",
+            )
+            id++
+        }
+        return "$XML_HEAD<p:sld xmlns:a=\"$NS_A\" xmlns:r=\"$NS_R\" xmlns:p=\"$NS_P\">" +
+            "<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>" +
+            spTree(shapes.toString()) +
+            "</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
+    }
+
+    private fun rectShape(id: Int, x: Float, y: Float, w: Float, h: Float, color: String): String =
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"$id\" name=\"Shape $id\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+            "<p:spPr><a:xfrm><a:off x=\"${(x * EMU).toLong()}\" y=\"${(y * EMU).toLong()}\"/>" +
+            "<a:ext cx=\"${(w * EMU).toLong()}\" cy=\"${(h * EMU).toLong()}\"/></a:xfrm>" +
+            "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>" +
+            "<a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"
+
+    private fun hex(color: Int): String = String.format("%06X", color and 0xFFFFFF)
+
+    private fun escape(text: String): String {
+        val clean = text.replace(Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]"), "")
+        return clean
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;")
+    }
+}
