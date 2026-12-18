@@ -2,16 +2,15 @@
 
 Konu başlığından veya notlardan slayt üreten, cihaz üzerinde çalışan Android uygulaması (Gamma AI mantığı).
 
-**Durum: Adım 4 — model yönetimi.** Kotlin + Jetpack Compose, llama.cpp JNI (yalnız CPU, arm64-v8a). Uygulama model indirir veya cihazdaki GGUF dosyasını bağlar, donanıma göre model önerir, slayt üretir, düzenler, önizler ve PDF/PPTX olarak kaydeder. İkinci sekmede modelle sohbet edilir.
+**Durum: Adım 5 — dayanıklılık.** Kotlin + Jetpack Compose, llama.cpp JNI (yalnız CPU, arm64-v8a). Uygulama model indirir veya cihazdaki GGUF dosyasını bağlar, donanıma göre model önerir, slaytları üretir, düzenler, önizler ve PDF/PPTX olarak kaydeder. Üretim ve indirme ön plan servisiyle arka planda sürer; yarım kalan sunum kaldığı yerden devam eder.
 
-## Adım 4'te neler var
+## Adım 5'te neler var
 
-- **Donanım özeti:** Cihaz adı, RAM, çekirdek sayısı, mimari, Android sürümü ve boş depolama gösterilir. RAM'e göre model önerilir (5 GiB ve üzeri: Qwen2.5-1.5B, altı: Qwen2.5-0.5B).
-- **Model kataloğu:** Lisansı Apache 2.0 olan iki Qwen2.5 GGUF modeli (0.5B ve 1.5B, Q4_K_M) uygulama içinden indirilir. Boyut ve SHA-256 değerleri katalogda kayıtlıdır; indirme bitince dosya doğrulanır.
-- **İndirme:** İndirme yüzdesi gösterilir, iptal edilebilir ve kaldığı yerden sürdürülür (`.part` + HTTP Range). Boş alan yetmezse indirme başlamaz ve uyarı verilir.
-- **Depolama yönetimi:** İndirilmiş model silinebilir; seçiliyse seçim de temizlenir. Cihazdan seçilen dosyalar kopyalanmaz, yalnız okunur.
-- **Uyumluluk rozetleri:** "Önerilen", "Uyumlu", "Sınırda – kısa slayt önerilir", "Büyük dosya – kasma/ısı riski". Rozet, dosya boyutunun toplam RAM'e oranına göre hesaplanır.
-- **Çalışma modu:** Otomatik (varsayılan), CPU ve GPU (Deneysel). Bu derlemede GPU arka ucu yoktur; GPU seçilirse kısa bildirimle CPU moduna düşülür.
+- **Ön plan servisi ve bildirim:** Sunum üretimi ve model indirmesi `WorkNotificationService` ile ön planda çalışır. Bildirimde adım ve slayt ilerlemesi görünür; uygulama arka planda kalınca iş öldürülmez. Android 13+ için bildirim izni istenir.
+- **Slayt slayt kayıt:** Taslak ve üretilen her slayt `checkpoint.json` dosyasına yazılır. Uygulama sistem tarafından öldürülürse açılışta slaytlar geri yüklenir; "Yarım kalan sunum" kartından **Devam Et** ile kalan slaytlar üretilir veya **Vazgeç** ile kayıt silinir.
+- **İptal ve koruma:** Durdurulan üretimde o ana kadar üretilen slaytlar korunur ve yarım kalan sunum devam ettirilebilir.
+- **Isı ve pil izleme:** Pil sıcaklığı ve yüzdesi ölçüm kartında görünür. Pil 45 °C ve üzerindeyse sonraki slayttan önce 5 sn, 48 °C ve üzerindeyse 10 sn beklenir ve uyarı verilir. Pil %15 ve altındaysa (şarjda değilse) uyarı gösterilir.
+- **Adım 4'ten gelenler:** Donanım özeti, model kataloğu ve sürdürülebilir indirme (HTTP Range + SHA-256), uyumluluk rozetleri, Otomatik/CPU/GPU (Deneysel) modu.
 - **Adım 3'ten gelenler:** Tema, yuvarlatılmış bileşenler, animasyonlar, slayt düzenleme (metin değiştir, sil, sırala, tek slaytı yeniden üret), canlı çalışma akışı.
 - **Adım 2'den gelenler:** Önizleme, PDF/PPTX, taşma koruması, sohbet sekmesi.
 - **Adım 1'den gelenler:** Şemadan GBNF grameri, taslak + slayt slayt üretim, onarım/yeniden deneme, uzun not parçalama, ölçüm kartı.
@@ -36,17 +35,18 @@ Android Studio ile: projeyi aç, telefonu bağla, Run.
 ## Telefonda deneme
 
 1. Uygulamayı aç. **Sunum** sekmesinde **Cihaz ve donanım** kartında RAM ve öneri görünür.
-2. **İndirilebilir modeller** altından önerilen modele **İndir**'e bas veya **Cihazdan Model Seç (.gguf)** ile dosyayı seç.
-3. Konuyu veya notları yaz ve **Sunum Oluştur**'a bas.
+2. **İndirilebilir modeller** altından önerilen modele **İndir**'e bas veya **Cihazdan Model Seç (.gguf)** ile dosyayı seç. Bildirim iznini kabul et.
+3. Konuyu veya notları yaz ve **Sunum Oluştur**'a bas. Bildirimde ilerlemeyi ve uygulama arka plandayken üretimin sürdüğünü gör.
 4. Slaytlar oluştukça **Önizleme** kartında görünür; **Düzenle / Sil / Yukarı / Aşağı / Yeniden Üret** ile değiştir.
 5. **PDF Kaydet** veya **PPTX Kaydet** ile dosyayı kaydet.
 6. **Sohbet** sekmesinde modele mesaj yazıp **Gönder**'e bas. Uzun yanıtı **Durdur** ile kesebilirsin.
+7. Dayanıklılık denemesi: Üretim sırasında uygulamayı arka plana at veya durdur; uygulamayı yeniden açınca **Yarım kalan sunum** kartından **Devam Et**'e bas.
 
-## Adım 4'te bilinçli olarak olmayanlar
+## Adım 5'te bilinçli olarak olmayanlar
 
 - GPU'nun gerçek arka ucu yok; GPU seçimi deneyseldir ve CPU'ya düşer. NPU yok.
 - Bulut yok; üretim tamamen cihazda yapılır.
-- Foreground service, çökme sonrası devam ettirme ve ısı/pil testleri yok (Adım 5).
+- Sıcaklık pil sensöründen okunur; ayrı bir CPU çekirdek sıcaklığı kaynağı yoktur.
 - Taslak ekranında kullanıcı düzenlemesi yok; taslak doğrudan kullanılır.
 - Görsel, ikon ve grafik yok.
 - Sohbet, ayrı sohbet şablonu yerine son mesajları tek istem metnine yazar.
@@ -56,14 +56,17 @@ Android Studio ile: projeyi aç, telefonu bağla, Run.
 ```
 app/src/main/java/com/slayt/uretici/
   MainActivity.kt             iki sekme: Sunum ve Sohbet
-  PresentationScreen.kt       üretim, canlı akış, ölçüm, önizleme ve slayt işlemleri
+  PresentationScreen.kt       üretim, yarım kalan sunum, canlı akış, ölçüm, önizleme ve slayt işlemleri
   ModelSection.kt             donanım özeti, model kataloğu, indirme, mod seçici
   ChatScreen.kt               sohbet sekmesi
   Theme.kt                    sabit renk paleti ve yuvarlatılmış köşeler
   Components.kt               ortak yuvarlatılmış bileşenler ve çizim
-  PresentationViewModel.kt    iş akışı, model yönetimi, indirme, ölçüm, dışa aktarma, sohbet
+  PresentationViewModel.kt    iş akışı, model yönetimi, indirme, kayıt/devam, ölçüm, dışa aktarma, sohbet
   ModelCatalog.kt             model kataloğu (lisans, boyut, SHA-256), donanım profili, rozetler
   ModelDownloader.kt          sürdürülebilir indirme ve SHA-256 doğrulaması
+  CheckpointStore.kt          yarım kalan üretimin diske kaydı ve geri yüklenmesi
+  DeviceHealth.kt             pil ve sıcaklık izleme, bekleme kuralı
+  WorkNotificationService.kt  ön plan servisi ve bildirim
   SlideModels.kt              SlideLayout, Slide, Outline
   SlidePipeline.kt            JSON şemaları, istemler, parçalama, JSON ayrıştırma, yedek slayt
   SlideLayouter.kt            tasarım ölçüleri, satır sarma, taşma koruması, sayfa yerleşimi

@@ -1,0 +1,58 @@
+package com.slayt.uretici
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+
+/** Pil ve sıcaklık anlık görüntüsü. Sıcaklık pil sensöründendir (°C). */
+data class ThermalInfo(
+    val tempC: Double?,
+    val batteryPercent: Int?,
+    val charging: Boolean,
+) {
+    val lowBattery: Boolean
+        get() = batteryPercent != null && batteryPercent <= DeviceHealth.LOW_BATTERY_PERCENT && !charging
+}
+
+/** Isı ve pil izleme. Sıcak cihazda slaytlar arasında bekleme eklenir, düşük pilde uyarılır. */
+object DeviceHealth {
+    const val WARM_TEMP_C = 45.0
+    const val HOT_TEMP_C = 48.0
+    const val LOW_BATTERY_PERCENT = 15
+
+    private const val EXTRA_LEVEL = "level"
+    private const val EXTRA_SCALE = "scale"
+    private const val EXTRA_TEMPERATURE = "temperature"
+    private const val EXTRA_STATUS = "status"
+    private const val EXTRA_PLUGGED = "plugged"
+
+    /** Bu sıcaklıkta sonraki slayt öncesi beklenecek süre (ms). */
+    fun cooldownMs(tempC: Double?): Long = when {
+        tempC == null -> 0L
+        tempC >= HOT_TEMP_C -> 10_000L
+        tempC >= WARM_TEMP_C -> 5_000L
+        else -> 0L
+    }
+
+    /** Pil ve sıcaklık bilgisini okur; okunamazsa boş değer döner. */
+    fun read(context: Context): ThermalInfo {
+        return try {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (intent == null) return ThermalInfo(null, null, false)
+            val tempRaw = intent.getIntExtra(EXTRA_TEMPERATURE, Int.MIN_VALUE)
+            val tempC = if (tempRaw == Int.MIN_VALUE || tempRaw <= 0) null else tempRaw / 10.0
+            val level = intent.getIntExtra(EXTRA_LEVEL, -1)
+            val scale = intent.getIntExtra(EXTRA_SCALE, -1)
+            val percent = if (level >= 0 && scale > 0) level * 100 / scale else null
+            val plugged = intent.getIntExtra(EXTRA_PLUGGED, 0) != 0
+            val status = intent.getIntExtra(EXTRA_STATUS, -1)
+            val charging = plugged ||
+                status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            ThermalInfo(tempC, percent, charging)
+        } catch (_: Exception) {
+            ThermalInfo(null, null, false)
+        }
+    }
+}

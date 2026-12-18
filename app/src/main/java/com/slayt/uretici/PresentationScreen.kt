@@ -1,5 +1,8 @@
 package com.slayt.uretici
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -44,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -67,6 +71,15 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
     ) { uri ->
         uri?.let(vm::exportPptx)
     }
+    val context = LocalContext.current
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val askNotifications: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -80,12 +93,26 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
             vm = vm,
             chatRunning = chat.running,
             onPick = { picker.launch(arrayOf("*/*")) },
+            onDownload = { id ->
+                askNotifications()
+                vm.downloadModel(id)
+            },
         )
+        if (!state.running && state.resume?.resumable == true) {
+            ResumeCard(state, vm, chat.running)
+        }
         InputField(state, vm)
         PrimaryButton(
             text = stringResource(if (state.running) R.string.stop else R.string.run),
-            onClick = { if (state.running) vm.cancel() else vm.run() },
-            enabled = (state.modelUri != null && !chat.running) || state.running,
+            onClick = {
+                if (state.running) {
+                    vm.cancel()
+                } else {
+                    askNotifications()
+                    vm.run()
+                }
+            },
+            enabled = (state.modelUri != null && !chat.running && state.download == null && state.regeneratingIndex == null) || state.running,
             active = state.running,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -93,6 +120,39 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
         ActivityCard(state)
         MetricsCard(state)
         PreviewCard(state, vm, pdfLauncher::launch, pptxLauncher::launch)
+    }
+}
+
+@Composable
+private fun ResumeCard(state: PresentationUiState, vm: PresentationViewModel, chatRunning: Boolean) {
+    val cp = state.resume ?: return
+    SectionCard(modifier = Modifier.animateContentSize()) {
+        CardTitle(stringResource(R.string.resume_title))
+        VerticalGap(6)
+        Text(
+            text = stringResource(R.string.resume_info, cp.outline.title, cp.slides.size, cp.outline.items.size),
+            color = SlaytWhite.copy(alpha = 0.75f),
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+        )
+        VerticalGap(10)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            PillButton(
+                text = stringResource(R.string.resume_continue),
+                onClick = vm::resume,
+                enabled = state.modelUri != null && !chatRunning && state.download == null,
+                filled = true,
+            )
+            PillButton(
+                text = stringResource(R.string.resume_discard),
+                onClick = vm::discardResume,
+                enabled = !chatRunning && state.download == null,
+            )
+        }
+        if (state.modelUri == null) {
+            VerticalGap(6)
+            Text(stringResource(R.string.resume_need_model), color = SlaytError, fontSize = 12.sp)
+        }
     }
 }
 
@@ -216,6 +276,36 @@ private fun MetricsCard(state: PresentationUiState) {
         MetricRow(stringResource(R.string.metric_retries), m.retries.toString())
         MetricRow(stringResource(R.string.metric_fallbacks), m.fallbacks.toString())
         MetricRow(stringResource(R.string.metric_threads), m.threads.toString())
+        val thermal = state.thermal
+        val batteryPercent = thermal?.batteryPercent
+        val batteryText = when {
+            batteryPercent == null -> stringResource(R.string.value_none)
+            thermal?.charging == true -> stringResource(R.string.value_battery_charging, batteryPercent)
+            else -> stringResource(R.string.value_battery, batteryPercent)
+        }
+        MetricRow(stringResource(R.string.metric_battery), batteryText)
+        val tempC = thermal?.tempC
+        MetricRow(
+            stringResource(R.string.metric_temperature),
+            if (tempC == null) stringResource(R.string.value_none) else stringResource(R.string.value_temp, tempC),
+        )
+        if (tempC != null && tempC >= DeviceHealth.WARM_TEMP_C) {
+            VerticalGap(6)
+            Text(
+                text = stringResource(R.string.thermal_warning),
+                color = SlaytError,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+        } else if (thermal?.lowBattery == true) {
+            VerticalGap(6)
+            Text(
+                text = stringResource(R.string.battery_warning),
+                color = SlaytError,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+        }
     }
 }
 

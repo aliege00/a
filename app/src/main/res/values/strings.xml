@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Mobil Slayt Üretici</string>
 
-    <string name="screen_subtitle">Adım 4 · Model yönetimi</string>
+    <string name="screen_subtitle">Adım 5 · Dayanıklılık</string>
 
     <string name="tab_presentation">Sunum</string>
     <string name="tab_chat">Sohbet</string>
@@ -144,4 +144,31 @@
     <string name="chat_send">Gönder</string>
     <string name="chat_stop">Durdur</string>
     <string name="chat_waiting">Yanıt yazılıyor…</string>
+
+    <string name="resume_title">Yarım kalan sunum</string>
+    <string name="resume_info">%1$s · %2$d / %3$d slayt hazır. Kaldığın yerden devam edebilirsin.</string>
+    <string name="resume_continue">Devam Et</string>
+    <string name="resume_discard">Vazgeç</string>
+    <string name="resume_need_model">Devam etmek için önce bir model seç.</string>
+    <string name="activity_resumed">Kaldığı yerden devam ediliyor: %1$d/%2$d slayt hazırdı</string>
+    <string name="activity_thermal_slow">Cihaz ısınıyor (%1$d °C): sonraki slayt öncesi %2$d sn beklendi</string>
+    <string name="activity_battery_low">Pil düşük (%1$d%%): cihazı şarja takman önerilir</string>
+
+    <string name="metric_battery">Pil</string>
+    <string name="metric_temperature">Pil sıcaklığı</string>
+    <string name="value_battery">%%%1$d</string>
+    <string name="value_battery_charging">%%%1$d · şarjda</string>
+    <string name="value_temp">%1$.1f °C</string>
+    <string name="thermal_warning">Cihaz ısınıyor. Üretim sırasında slaytlar arasında bekleme eklenir.</string>
+    <string name="battery_warning">Pil düşük. Şarja takman önerilir.</string>
+
+    <string name="notif_channel">Üretim</string>
+    <string name="notif_preparing">Üretim hazırlanıyor…</string>
+    <string name="notif_generating">Sunum hazırlanıyor: %1$s</string>
+    <string name="notif_resuming">Yarım kalan sunum sürdürülüyor…</string>
+    <string name="notif_slide">Slayt %1$d/%2$d yazılıyor…</string>
+    <string name="notif_slide_done">Slayt %1$d/%2$d tamamlandı</string>
+    <string name="notif_downloading">Model indiriliyor: %1$s</string>
+    <string name="notif_downloading_progress">Model indiriliyor: %1$s · %%%2$d</string>
+    <string name="notif_verifying">Model doğrulanıyor: %1$s</string>
 </resources>

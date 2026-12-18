@@ -99,7 +99,7 @@ fun ChatTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
             PillButton(
                 text = stringResource(if (chat.running) R.string.chat_stop else R.string.chat_send),
                 onClick = { if (chat.running) vm.cancelChat() else vm.sendChat() },
-                enabled = chat.running || (chat.input.isNotBlank() && hasModel && !state.running),
+                enabled = chat.running || (chat.input.isNotBlank() && hasModel && !state.running && state.download == null),
                 filled = true,
                 active = chat.running,
             )

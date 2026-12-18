@@ -10,6 +10,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import kotlin.math.roundToInt
 
 enum class Phase {
     IDLE,
@@ -79,6 +81,10 @@ data class PresentationUiState(
     val exporting: Boolean = false,
     val exportMessage: String? = null,
     val regeneratingIndex: Int? = null,
+    /** Diske kaydedilmiş yarım kalan üretim; devam ettirilebilir. */
+    val resume: Checkpoint? = null,
+    /** Pil ve pil sıcaklığı anlık görüntüsü. */
+    val thermal: ThermalInfo? = null,
     val activity: List<ActivityEntry> = emptyList(),
     val metrics: Metrics = Metrics(),
 )
@@ -120,6 +126,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     private var downloadJob: Job? = null
     @Volatile private var downloadCancelled = false
     @Volatile private var downloadConnection: HttpURLConnection? = null
+    @Volatile private var workActive = false
 
     private val _state = MutableStateFlow(
         PresentationUiState(
@@ -130,6 +137,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             mode = savedMode(),
             backendName = backend.name,
             downloadedIds = scanDownloaded(),
+            thermal = DeviceHealth.read(app),
             input = app.getString(R.string.input_default),
         )
     )
@@ -147,6 +155,23 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 prefs.edit().remove(KEY_URI).remove(KEY_NAME).remove(KEY_SIZE).apply()
                 _state.update { it.copy(modelUri = null, modelName = null, modelSizeBytes = null) }
             }
+        }
+
+        // Önceki oturumdan yarım kalan üretim varsa slaytları geri yükle.
+        val cp = CheckpointStore.load(app.filesDir)
+        if (cp != null && cp.resumable) {
+            _state.update {
+                it.copy(
+                    presentationTitle = cp.outline.title,
+                    slides = cp.slides,
+                    pages = SlideLayouter.layout(cp.slides),
+                    slideCurrent = cp.slides.size,
+                    slideTotal = cp.outline.items.size,
+                    resume = cp,
+                )
+            }
+        } else {
+            CheckpointStore.clear(app.filesDir)
         }
     }
 
@@ -176,6 +201,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             loadedUri = null
         }
         prefs.edit().putString(KEY_URI, uriStr).putString(KEY_NAME, name).putLong(KEY_SIZE, sizeBytes ?: -1L).apply()
+        CheckpointStore.clear(app.filesDir)
 
         _state.update {
             it.copy(
@@ -208,7 +234,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     /** Katalog modelini indirir; bitince SHA-256 doğrulanır ve model seçilir. */
     fun downloadModel(modelId: String) {
         val model = ModelCatalog.byId(modelId) ?: return
-        if (_state.value.download != null) return
+        if (_state.value.download != null || busy()) return
         val target = ModelDownloader.file(modelsDir, model)
         if (target.exists() && target.length() == model.sizeBytes) {
             _state.update { it.copy(downloadedIds = it.downloadedIds + modelId) }
@@ -242,8 +268,10 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 modelMessage = null,
             )
         }
+        startWork(app.getString(R.string.notif_downloading, model.name))
         downloadJob = viewModelScope.launch(Dispatchers.IO) {
             var succeeded = false
+            var lastBucket = -1
             try {
                 ModelDownloader.download(
                     url = model.url,
@@ -258,6 +286,11 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                                 s.copy(download = DownloadState(modelId, bytes, DownloadPhase.DOWNLOADING))
                             } else s
                         }
+                        val bucket = ((bytes * 100) / model.sizeBytes.coerceAtLeast(1)).toInt() / 5
+                        if (bucket != lastBucket) {
+                            lastBucket = bucket
+                            updateWork(app.getString(R.string.notif_downloading_progress, model.name, bucket * 5))
+                        }
                     },
                     onVerifying = {
                         _state.update { s ->
@@ -265,6 +298,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                                 s.copy(download = DownloadState(modelId, model.sizeBytes, DownloadPhase.VERIFYING))
                             } else s
                         }
+                        updateWork(app.getString(R.string.notif_verifying, model.name))
                     },
                 )
                 succeeded = true
@@ -279,6 +313,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             } finally {
                 downloadConnection = null
                 downloadJob = null
+                stopWork()
                 _state.update { s ->
                     if (s.download?.modelId != modelId) s
                     else s.copy(
@@ -311,6 +346,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             backend.close()
             loadedUri = null
             prefs.edit().remove(KEY_URI).remove(KEY_NAME).remove(KEY_SIZE).apply()
+            CheckpointStore.clear(app.filesDir)
             _state.update {
                 it.copy(
                     modelUri = null,
@@ -333,7 +369,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     fun run() {
         val s = _state.value
         val uriStr = s.modelUri
-        if (s.running || _chat.value.running) return
+        if (s.running || _chat.value.running || s.download != null || s.regeneratingIndex != null) return
         if (uriStr == null) {
             _state.update { it.copy(phase = Phase.ERROR, errorDetail = "model seçilmedi") }
             return
@@ -346,19 +382,15 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 running = true,
                 phase = Phase.LOADING_MODEL,
                 metrics = Metrics(threads = threads),
+                thermal = DeviceHealth.read(app),
             )
         }
         cancelRequested = false
+        startWork(app.getString(R.string.notif_preparing))
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val loadStep = begin(app.getString(R.string.activity_loading_model))
-                if (!ensureModelLoaded(uriStr, threads)) {
-                    end(loadStep, app.getString(R.string.activity_model_failed), ActivityStatus.WARN)
-                    return@launch
-                }
-                end(loadStep, app.getString(R.string.activity_model_ready))
-                _state.value.modeNotice?.let { note(it, ActivityStatus.NOTE) }
+                if (!prepareModel(uriStr, threads)) return@launch
 
                 val usage = Usage()
 
@@ -367,6 +399,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 var condensed = input
                 if (chunks.size > 1) {
                     _state.update { it.copy(phase = Phase.SUMMARIZING) }
+                    updateWork(app.getString(R.string.status_summarizing))
                     val sb = StringBuilder(chunks[0])
                     val rest = chunks.drop(1).take(SlidePipeline.MAX_CHUNKS - 1)
                     val sumStep = begin(app.getString(R.string.activity_summarizing, rest.size))
@@ -392,6 +425,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
 
                 // 2) Taslak (başlık + slayt başlıkları)
                 if (!cancelRequested) _state.update { it.copy(phase = Phase.DRAFTING) }
+                updateWork(app.getString(R.string.status_drafting))
                 val outlineStep = begin(app.getString(R.string.activity_outline), ActivityKind.OUTLINE)
                 val retriesBeforeOutline = usage.retries
                 val outline = if (cancelRequested) SlidePipeline.fallbackOutline(condensed)
@@ -404,62 +438,244 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                     note(app.getString(R.string.activity_outline_item, i + 1, item.title))
                 }
 
-                // 3) Slayt slayt üretim
-                val produced = mutableListOf<Slide>()
-                if (!cancelRequested) {
-                    _state.update {
-                        it.copy(
-                            phase = Phase.GENERATING_SLIDES,
-                            presentationTitle = outline.title,
-                            slideTotal = outline.items.size,
-                        )
-                    }
-                    for ((index, item) in outline.items.withIndex()) {
-                        if (cancelRequested) break
-                        _state.update { it.copy(slideCurrent = index + 1) }
-                        val step = begin(app.getString(R.string.activity_slide_writing, index + 1, item.title), ActivityKind.SLIDE)
-                        val retriesBefore = usage.retries
-                        val fallbacksBefore = usage.fallbacks
-                        val slide = generateSlide(condensed, outline, index, produced.map { it.title }, usage)
-                        if (cancelRequested) {
-                            end(step, app.getString(R.string.activity_slide_stopped, index + 1), ActivityStatus.NOTE)
-                            break
-                        }
-                        val usedFallback = usage.fallbacks > fallbacksBefore
-                        val retried = usage.retries > retriesBefore
-                        if (usedFallback) {
-                            end(step, app.getString(R.string.activity_slide_fallback, index + 1, slide.title), ActivityStatus.WARN)
-                        } else {
-                            end(step, app.getString(R.string.activity_slide_added, index + 1, slide.title))
-                            if (retried) note(app.getString(R.string.activity_slide_retried, index + 1), ActivityStatus.NOTE)
-                        }
-                        produced.add(slide)
-                        val pages = SlideLayouter.layout(produced)
-                        val ownPages = SlideLayouter.layout(listOf(slide)).size
-                        if (ownPages > 1) {
-                            note(app.getString(R.string.activity_slide_split, index + 1, ownPages), ActivityStatus.NOTE)
-                        }
-                        _state.update { it.copy(slides = produced.toList(), pages = pages) }
-                    }
-                }
-
-                if (cancelRequested) {
-                    note(app.getString(R.string.activity_stopped), ActivityStatus.NOTE)
-                    finish(Phase.CANCELLED, usage, produced)
-                } else {
-                    note(app.getString(R.string.activity_finished, produced.size), ActivityStatus.DONE)
-                    finish(Phase.DONE, usage, produced)
-                }
+                // 3) Slayt slayt üretim; taslak hemen diske kaydedilir.
+                val initialCheckpoint = Checkpoint(outline, condensed, emptyList())
+                CheckpointStore.save(app.filesDir, initialCheckpoint)
+                if (!cancelRequested) _state.update { it.copy(resume = initialCheckpoint) }
+                val produced = produceSlides(outline, condensed, emptyList(), usage)
+                finishFrom(usage, produced)
             } catch (t: Throwable) {
-                note(app.getString(R.string.activity_error, t.message ?: t.javaClass.simpleName), ActivityStatus.WARN)
-                _state.update {
-                    it.copy(
-                        running = false,
-                        phase = Phase.ERROR,
-                        errorDetail = t.message ?: t.javaClass.simpleName,
-                    )
-                }
+                failRun(t)
             }
+        }
+    }
+
+    /**
+     * [initial] slaytlardan devam ederek kalan slaytları üretir. Her slayttan sonra kayıt diske yazılır.
+     * Isı yükselirse sonraki slayttan önce bekleme eklenir; düşük pilde uyarı verilir.
+     */
+    private suspend fun produceSlides(
+        outline: Outline,
+        condensed: String,
+        initial: List<Slide>,
+        usage: Usage,
+    ): List<Slide> {
+        val produced = initial.toMutableList()
+        if (cancelRequested) return produced
+        _state.update {
+            it.copy(
+                phase = Phase.GENERATING_SLIDES,
+                presentationTitle = outline.title,
+                slideTotal = outline.items.size,
+                slideCurrent = produced.size,
+            )
+        }
+        updateWork(app.getString(R.string.notif_generating, outline.title))
+        for ((index, item) in outline.items.withIndex()) {
+            if (index < produced.size) continue
+            if (cancelRequested) break
+
+            applyThermalPolicy()
+            if (cancelRequested) break
+
+            _state.update { it.copy(slideCurrent = index + 1) }
+            updateWork(app.getString(R.string.notif_slide, index + 1, outline.items.size))
+            val step = begin(app.getString(R.string.activity_slide_writing, index + 1, item.title), ActivityKind.SLIDE)
+            val retriesBefore = usage.retries
+            val fallbacksBefore = usage.fallbacks
+            val slide = generateSlide(condensed, outline, index, produced.map { it.title }, usage)
+            if (cancelRequested) {
+                end(step, app.getString(R.string.activity_slide_stopped, index + 1), ActivityStatus.NOTE)
+                break
+            }
+            val usedFallback = usage.fallbacks > fallbacksBefore
+            val retried = usage.retries > retriesBefore
+            if (usedFallback) {
+                end(step, app.getString(R.string.activity_slide_fallback, index + 1, slide.title), ActivityStatus.WARN)
+            } else {
+                end(step, app.getString(R.string.activity_slide_added, index + 1, slide.title))
+                if (retried) note(app.getString(R.string.activity_slide_retried, index + 1), ActivityStatus.NOTE)
+            }
+            produced.add(slide)
+            val pages = SlideLayouter.layout(produced)
+            val ownPages = SlideLayouter.layout(listOf(slide)).size
+            if (ownPages > 1) {
+                note(app.getString(R.string.activity_slide_split, index + 1, ownPages), ActivityStatus.NOTE)
+            }
+            val checkpoint = Checkpoint(outline, condensed, produced.toList())
+            CheckpointStore.save(app.filesDir, checkpoint)
+            _state.update {
+                it.copy(
+                    slides = produced.toList(),
+                    pages = pages,
+                    slideCurrent = produced.size,
+                    resume = checkpoint,
+                    thermal = DeviceHealth.read(app),
+                )
+            }
+            updateWork(app.getString(R.string.notif_slide_done, produced.size, outline.items.size))
+        }
+        return produced
+    }
+
+    /** Sıcaklık ve pili okur; sıcaksa iptal edilebilir bekleme ekler, düşük pilde uyarır. */
+    private suspend fun applyThermalPolicy() {
+        val info = DeviceHealth.read(app)
+        _state.update { it.copy(thermal = info) }
+        val waitMs = DeviceHealth.cooldownMs(info.tempC)
+        if (waitMs > 0) {
+            note(
+                app.getString(R.string.activity_thermal_slow, info.tempC?.roundToInt() ?: 0, waitMs / 1000),
+                ActivityStatus.WARN,
+            )
+            val until = SystemClock.elapsedRealtime() + waitMs
+            while (!cancelRequested && SystemClock.elapsedRealtime() < until) {
+                delay(250)
+            }
+        }
+        if (info.lowBattery) {
+            note(app.getString(R.string.activity_battery_low, info.batteryPercent ?: 0), ActivityStatus.WARN)
+        }
+    }
+
+    /** Diskteki yarım kalan üretimi kaldığı slayttan devam ettirir. */
+    fun resume() {
+        val s = _state.value
+        val cp = s.resume?.takeIf { it.resumable } ?: return
+        val uriStr = s.modelUri
+        if (s.running || s.regeneratingIndex != null || _chat.value.running || s.download != null) return
+        if (uriStr == null) {
+            _state.update { it.copy(phase = Phase.ERROR, errorDetail = "model seçilmedi") }
+            return
+        }
+        val threads = threads()
+        _state.update {
+            it.clearedRun().copy(
+                running = true,
+                phase = Phase.LOADING_MODEL,
+                presentationTitle = cp.outline.title,
+                slides = cp.slides,
+                pages = SlideLayouter.layout(cp.slides),
+                slideCurrent = cp.slides.size,
+                slideTotal = cp.outline.items.size,
+                resume = cp,
+                metrics = Metrics(threads = threads),
+                thermal = DeviceHealth.read(app),
+            )
+        }
+        cancelRequested = false
+        startWork(app.getString(R.string.notif_resuming))
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (!prepareModel(uriStr, threads)) return@launch
+                note(
+                    app.getString(R.string.activity_resumed, cp.slides.size, cp.outline.items.size),
+                    ActivityStatus.NOTE,
+                )
+                val usage = Usage()
+                val produced = produceSlides(cp.outline, cp.notes, cp.slides, usage)
+                finishFrom(usage, produced)
+            } catch (t: Throwable) {
+                failRun(t)
+            }
+        }
+    }
+
+    /** Yarım kalan kaydı ve ilgili slaytları siler. */
+    fun discardResume() {
+        if (busy()) return
+        CheckpointStore.clear(app.filesDir)
+        _state.update { it.clearedRun() }
+    }
+
+    /** Modeli yükler ve başlangıç adımını yazar; başarısızsa çalışma durumunu kapatır. */
+    private suspend fun prepareModel(uriStr: String, threads: Int): Boolean {
+        updateWork(app.getString(R.string.status_loading))
+        val loadStep = begin(app.getString(R.string.activity_loading_model))
+        if (!ensureModelLoaded(uriStr, threads)) {
+            end(loadStep, app.getString(R.string.activity_model_failed), ActivityStatus.WARN)
+            stopWork()
+            restoreCheckpoint()
+            return false
+        }
+        end(loadStep, app.getString(R.string.activity_model_ready))
+        _state.value.modeNotice?.let { note(it, ActivityStatus.NOTE) }
+        return true
+    }
+
+    private fun finishFrom(usage: Usage, produced: List<Slide>) {
+        if (cancelRequested) {
+            note(app.getString(R.string.activity_stopped), ActivityStatus.NOTE)
+            finish(Phase.CANCELLED, usage, produced)
+        } else {
+            note(app.getString(R.string.activity_finished, produced.size), ActivityStatus.DONE)
+            finish(Phase.DONE, usage, produced)
+        }
+    }
+
+    /** Beklenmeyen hatada çalışmayı durdurur, hatayı yazar ve diskteki yarım kaydı korur. */
+    private fun failRun(t: Throwable) {
+        stopWork()
+        note(app.getString(R.string.activity_error, t.message ?: t.javaClass.simpleName), ActivityStatus.WARN)
+        _state.update {
+            it.copy(
+                running = false,
+                phase = Phase.ERROR,
+                errorDetail = t.message ?: t.javaClass.simpleName,
+                thermal = DeviceHealth.read(app),
+            )
+        }
+        restoreCheckpoint()
+    }
+
+    /** Diskteki yarım kalan kaydı duruma geri yükler; kayıt yoksa dokunmaz. */
+    private fun restoreCheckpoint() {
+        val cp = _state.value.resume?.takeIf { it.resumable }
+            ?: CheckpointStore.load(app.filesDir)?.takeIf { it.resumable }
+            ?: return
+        _state.update { s ->
+            val slides = if (s.slides.isEmpty()) cp.slides else s.slides
+            s.copy(
+                resume = cp,
+                slides = slides,
+                pages = SlideLayouter.layout(slides),
+                presentationTitle = s.presentationTitle ?: cp.outline.title,
+            )
+        }
+    }
+
+    private fun workIntent(action: String): Intent =
+        Intent(app, WorkNotificationService::class.java)
+            .setAction(action)
+            .putExtra(WorkNotificationService.EXTRA_TITLE, app.getString(R.string.app_name))
+
+    private fun startWork(text: String) {
+        WorkNotificationService.setLatestText(text)
+        workActive = true
+        try {
+            app.startForegroundService(workIntent(WorkNotificationService.ACTION_START))
+        } catch (_: Exception) {
+            // Ön plan servisi başlatılamazsa üretim yine de sürer.
+            workActive = false
+        }
+    }
+
+    private fun updateWork(text: String) {
+        if (!workActive) return
+        WorkNotificationService.setLatestText(text)
+        try {
+            app.startService(workIntent(WorkNotificationService.ACTION_UPDATE))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopWork() {
+        if (!workActive) return
+        workActive = false
+        try {
+            app.stopService(Intent(app, WorkNotificationService::class.java))
+        } catch (_: Exception) {
         }
     }
 
@@ -630,14 +846,19 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     }
 
     private fun finish(phase: Phase, usage: Usage, slides: List<Slide>) {
+        if (phase == Phase.DONE) CheckpointStore.clear(app.filesDir)
+        stopWork()
         _state.update {
             it.copy(
                 running = false,
                 phase = phase,
                 slides = slides,
                 pages = SlideLayouter.layout(slides),
+                slideCurrent = slides.size,
                 liveOutput = "",
+                resume = if (phase == Phase.CANCELLED) it.resume else null,
                 metrics = it.metrics.copy(retries = usage.retries, fallbacks = usage.fallbacks),
+                thermal = DeviceHealth.read(app),
             )
         }
     }
@@ -719,7 +940,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     fun regenerateSlide(index: Int) {
         val s = _state.value
         val uriStr = s.modelUri ?: return
-        if (s.running || s.regeneratingIndex != null || _chat.value.running) return
+        if (s.running || s.regeneratingIndex != null || _chat.value.running || s.download != null) return
         val slides = s.slides
         val old = slides.getOrNull(index) ?: return
         val outline = Outline(
@@ -780,11 +1001,14 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     /** Slaytları numaralandırır ve önizleme sayfalarını yeniden hesaplar. */
     private fun setSlides(slides: List<Slide>) {
         val renumbered = slides.mapIndexed { i, s -> s.copy(number = i + 1) }
+        val updated = _state.value.resume?.let { it.copy(slides = renumbered) }
+        if (updated != null) CheckpointStore.save(app.filesDir, updated)
         _state.update {
             it.copy(
                 slides = renumbered,
                 pages = SlideLayouter.layout(renumbered),
                 exportMessage = null,
+                resume = updated,
             )
         }
     }
@@ -820,7 +1044,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     fun sendChat() {
         val text = _chat.value.input.trim()
         val uriStr = _state.value.modelUri
-        if (text.isEmpty() || _chat.value.running || _state.value.running) return
+        if (text.isEmpty() || _chat.value.running || _state.value.running || _state.value.download != null) return
         if (uriStr == null) {
             _chat.update { it.copy(errorDetail = "model seçilmedi") }
             return
@@ -900,7 +1124,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     /** Üretim veya sohbet sürüyorsa model ayarları kilitlenir. */
     private fun busy(): Boolean {
         val s = _state.value
-        return s.running || s.regeneratingIndex != null || _chat.value.running
+        return s.running || s.regeneratingIndex != null || _chat.value.running || s.download != null
     }
 
     private fun savedMode(): RunMode {
@@ -940,6 +1164,10 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     }
 
     override fun onCleared() {
+        downloadCancelled = true
+        downloadConnection?.disconnect()
+        downloadJob?.cancel()
+        stopWork()
         backend.close()
         super.onCleared()
     }
@@ -976,6 +1204,7 @@ private fun PresentationUiState.clearedRun(): PresentationUiState = copy(
     exporting = false,
     exportMessage = null,
     regeneratingIndex = null,
+    resume = null,
     activity = emptyList(),
     metrics = Metrics(),
 )

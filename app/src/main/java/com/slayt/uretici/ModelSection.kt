@@ -31,13 +31,15 @@ fun ModelSection(
     vm: PresentationViewModel,
     chatRunning: Boolean,
     onPick: () -> Unit,
+    onDownload: (String) -> Unit,
 ) {
     HardwareCard(state)
     ModelCard(
         state = state,
         vm = vm,
-        busy = state.running || state.regeneratingIndex != null || chatRunning,
+        busy = state.running || state.regeneratingIndex != null || chatRunning || state.download != null,
         onPick = onPick,
+        onDownload = onDownload,
     )
 }
 
@@ -76,6 +78,7 @@ private fun ModelCard(
     vm: PresentationViewModel,
     busy: Boolean,
     onPick: () -> Unit,
+    onDownload: (String) -> Unit,
 ) {
     SectionCard(modifier = Modifier.animateContentSize()) {
         CardTitle(stringResource(R.string.model_title))
@@ -155,7 +158,7 @@ private fun ModelCard(
         VerticalGap(6)
         ModelCatalog.models.forEachIndexed { index, model ->
             if (index > 0) Spacer(Modifier.height(8.dp))
-            CatalogRow(model, state, vm, enabled = !busy)
+            CatalogRow(model, state, vm, enabled = !busy, onDownload = onDownload)
         }
     }
 }
@@ -166,6 +169,7 @@ private fun CatalogRow(
     state: PresentationUiState,
     vm: PresentationViewModel,
     enabled: Boolean,
+    onDownload: (String) -> Unit,
 ) {
     val profile = state.device
     val downloading = state.download?.takeIf { it.modelId == model.id }
@@ -270,8 +274,8 @@ private fun CatalogRow(
                 } else {
                     PillButton(
                         text = stringResource(R.string.download),
-                        onClick = { vm.downloadModel(model.id) },
-                        enabled = state.download == null,
+                        onClick = { onDownload(model.id) },
+                        enabled = enabled && state.download == null,
                     )
                 }
             }
