@@ -6,6 +6,15 @@ import org.json.JSONObject
  * Adım 1 iş akışının saf yardımcıları: şemalar, istemler, parçalama, JSON ayrıştırma,
  * doğrulama ve yedek slayt üretimi. Aygıt/model çağrısı yapmaz.
  */
+/** Akış sırasında yarım kalan slayttan şimdiye kadar yazılan parçalar. */
+data class PartialSlide(
+    val title: String = "",
+    val bullets: List<String> = emptyList(),
+    val highlight: String = "",
+) {
+    val isEmpty: Boolean get() = title.isEmpty() && bullets.isEmpty() && highlight.isEmpty()
+}
+
 object SlideSchemas {
     /** Taslak: sunum başlığı + 3-6 slayt başlığı ve düzeni. */
     const val OUTLINE = """
@@ -206,6 +215,75 @@ object SlidePipeline {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Akış sırasında yarım kalan slayt JSON'undan şimdiye kadar yazılan başlık, maddeler ve vurguyu çıkarır. */
+    fun parsePartialSlide(raw: String): PartialSlide {
+        fun stringsAfter(key: String, stopAtBracket: Boolean): List<String> {
+            val keyIdx = raw.indexOf("\"$key\"")
+            if (keyIdx < 0) return emptyList()
+            val colon = raw.indexOf(':', keyIdx + key.length + 2)
+            if (colon < 0) return emptyList()
+            var rest = raw.substring(colon + 1)
+            if (stopAtBracket) {
+                val end = rest.indexOf(']')
+                if (end >= 0) rest = rest.substring(0, end)
+            }
+            return readJsonStrings(rest)
+        }
+        return PartialSlide(
+            title = stringsAfter("title", stopAtBracket = false).firstOrNull()?.trim().orEmpty(),
+            bullets = stringsAfter("bullets", stopAtBracket = true)
+                .map { it.trim().trimStart('•', '-', '*', ' ').trim() }
+                .filter { it.isNotEmpty() }
+                .take(4),
+            highlight = stringsAfter("highlight", stopAtBracket = false).firstOrNull()?.trim().orEmpty(),
+        )
+    }
+
+    /** Metindeki JSON dizgilerini sırayla okur; kapanmamış son dizgiyi de döndürür. */
+    private fun readJsonStrings(section: String): List<String> {
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < section.length) {
+            if (section[i] != '"') {
+                i++
+                continue
+            }
+            i++
+            val sb = StringBuilder()
+            var closed = false
+            while (i < section.length) {
+                val c = section[i]
+                if (c == '\\' && i + 1 < section.length) {
+                    val e = section[i + 1]
+                    when (e) {
+                        'n', 't' -> sb.append(' ')
+                        'r' -> {}
+                        'u' -> {
+                            if (i + 5 < section.length) {
+                                val code = section.substring(i + 2, i + 6).toIntOrNull(16)
+                                if (code != null) sb.append(code.toChar())
+                                i += 4
+                            }
+                        }
+                        else -> sb.append(e)
+                    }
+                    i += 2
+                    continue
+                }
+                if (c == '"') {
+                    closed = true
+                    i++
+                    break
+                }
+                sb.append(c)
+                i++
+            }
+            out.add(sb.toString())
+            if (!closed) break
+        }
+        return out
     }
 
     /** Taslak iki denemede de çözülemezse kullanılan basit yedek taslak. */

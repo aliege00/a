@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Mobil Slayt Üretici</string>
 
-    <string name="screen_subtitle">Adım 2 · Önizleme, dışa aktarma, sohbet</string>
+    <string name="screen_subtitle">Adım 3 · Düzenleme ve arayüz</string>
 
     <string name="tab_presentation">Sunum</string>
     <string name="tab_chat">Sohbet</string>
@@ -51,6 +51,53 @@
     <string name="export_pptx">PPTX Kaydet</string>
     <string name="export_done">Dosya kaydedildi.</string>
     <string name="export_failed">Dışa aktarma başarısız: %1$s</string>
+
+    <string name="slide_actions_title">Slayt %1$d işlemleri</string>
+    <string name="slide_edit">Düzenle</string>
+    <string name="slide_regenerate">Yeniden Üret</string>
+    <string name="slide_up">Yukarı</string>
+    <string name="slide_down">Aşağı</string>
+    <string name="slide_delete">Sil</string>
+    <string name="slide_regenerating">Slayt %1$d yeniden üretiliyor…</string>
+    <string name="slide_edit_title">Slaytı Düzenle</string>
+    <string name="slide_edit_title_label">Başlık</string>
+    <string name="slide_edit_bullets_label">Maddeler (her satır bir madde)</string>
+    <string name="slide_edit_highlight_label">Vurgu cümlesi</string>
+    <string name="slide_edit_save">Kaydet</string>
+    <string name="slide_edit_cancel">Vazgeç</string>
+
+    <string name="activity_title">Canlı çalışma</string>
+    <string name="live_title_waiting">Başlık yazılıyor…</string>
+    <string name="activity_loading_model">Model yükleniyor…</string>
+    <string name="activity_model_ready">Model hazır</string>
+    <string name="activity_model_failed">Model yüklenemedi</string>
+    <string name="activity_summarizing">Uzun notlar özetleniyor (%1$d parça)…</string>
+    <string name="activity_summarized">Notlar özetlendi (%1$d parça)</string>
+    <string name="activity_outline">Taslak yazılıyor…</string>
+    <string name="activity_outline_done">Taslak hazır: %1$s (%2$d slayt)</string>
+    <string name="activity_outline_item">Slayt %1$d eklendi: %2$s</string>
+    <string name="activity_outline_retry">Taslak ilk denemede geçersiz oldu, yeniden denendi</string>
+    <string name="activity_slide_writing">Slayt %1$d yazılıyor: %2$s</string>
+    <string name="activity_slide_added">Slayt %1$d eklendi: %2$s</string>
+    <string name="activity_slide_fallback">Slayt %1$d için yedek içerik kullanıldı: %2$s</string>
+    <string name="activity_slide_retried">Slayt %1$d yeniden denendi</string>
+    <string name="activity_slide_stopped">Slayt %1$d yazılırken durduruldu</string>
+    <string name="activity_slide_split">Slayt %1$d taşma nedeniyle %2$d sayfaya bölündü</string>
+    <string name="activity_finished">Sunum hazır: %1$d slayt</string>
+    <string name="activity_stopped">Üretim durduruldu</string>
+    <string name="activity_error">Hata: %1$s</string>
+    <string name="activity_slide_regenerating">Slayt %1$d yeniden yazılıyor: %2$s</string>
+    <string name="activity_slide_regenerated">Slayt %1$d yeniden üretildi: %2$s</string>
+    <string name="activity_slide_regen_failed">Slayt %1$d yeniden üretilemedi, eski içerik kaldı</string>
+    <string name="activity_slide_regen_cancelled">Slayt %1$d yeniden üretimi durduruldu</string>
+    <string name="activity_slide_edited">Slayt %1$d düzenlendi (%2$s)</string>
+    <string name="activity_slide_deleted">Slayt %1$d silindi: %2$s</string>
+    <string name="activity_slide_moved">Slayt %1$d %2$s taşındı: %3$s</string>
+    <string name="move_up">yukarı</string>
+    <string name="move_down">aşağı</string>
+    <string name="field_title">başlık</string>
+    <string name="field_bullets">maddeler</string>
+    <string name="field_highlight">vurgu</string>
 
     <string name="chat_empty">Bir mesaj yaz ve gönder. Model aynı dilde yanıtlar.</string>
     <string name="chat_input">Mesaj</string>

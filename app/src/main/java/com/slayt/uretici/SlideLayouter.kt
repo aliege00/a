@@ -35,7 +35,13 @@ data class TextBlock(
 }
 
 /** Taşma korumasından geçmiş tek sayfa. Önizleme, PDF ve PPTX bunu çizer. */
-data class FittedSlide(val number: Int, val title: String, val blocks: List<TextBlock>)
+data class FittedSlide(
+    val number: Int,
+    val title: String,
+    val blocks: List<TextBlock>,
+    /** Bu sayfanın geldiği slaytın sıfır tabanlı sırası. */
+    val slideIndex: Int = 0,
+)
 
 /**
  * Slaytları sayfalara yerleştirir. Sığmazsa önce yazı boyutunu küçültür,
@@ -56,7 +62,7 @@ object SlideLayouter {
 
     fun layout(slides: List<Slide>): List<FittedSlide> {
         val out = mutableListOf<FittedSlide>()
-        for (slide in slides) {
+        for ((slideIndex, slide) in slides.withIndex()) {
             for (page in layoutSlide(slide)) {
                 val number = out.size + 1
                 val footer = TextBlock(
@@ -65,7 +71,7 @@ object SlideLayouter {
                     fontSize = 16f, bold = false, color = SlideStyle.MUTED,
                     align = TextBlock.RIGHT,
                 )
-                out.add(page.copy(number = number, blocks = page.blocks + footer))
+                out.add(page.copy(number = number, slideIndex = slideIndex, blocks = page.blocks + footer))
             }
         }
         return out

@@ -57,10 +57,24 @@ data class PresentationUiState(
     val errorDetail: String? = null,
     val exporting: Boolean = false,
     val exportMessage: String? = null,
+    val regeneratingIndex: Int? = null,
+    val activity: List<ActivityEntry> = emptyList(),
     val metrics: Metrics = Metrics(),
 )
 
 data class ChatMessage(val fromUser: Boolean, val text: String)
+
+enum class ActivityStatus { RUNNING, DONE, NOTE, WARN }
+
+enum class ActivityKind { INFO, OUTLINE, SLIDE }
+
+/** Canlı çalışma akışındaki tek adım. */
+data class ActivityEntry(
+    val id: Int,
+    val text: String,
+    val status: ActivityStatus,
+    val kind: ActivityKind = ActivityKind.INFO,
+)
 
 data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
@@ -79,6 +93,8 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     /** Şu an belleğe yüklü modelin URI'si; yüklü değilse null. */
     private var loadedUri: String? = null
     private var cancelRequested = false
+    private var lastNotes: String = ""
+    private var activityId = 0
 
     private val _state = MutableStateFlow(
         PresentationUiState(
@@ -144,7 +160,12 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                if (!ensureModelLoaded(uriStr, threads)) return@launch
+                val loadStep = begin(app.getString(R.string.activity_loading_model))
+                if (!ensureModelLoaded(uriStr, threads)) {
+                    end(loadStep, app.getString(R.string.activity_model_failed), ActivityStatus.WARN)
+                    return@launch
+                }
+                end(loadStep, app.getString(R.string.activity_model_ready))
 
                 val usage = Usage()
 
@@ -154,7 +175,9 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 if (chunks.size > 1) {
                     _state.update { it.copy(phase = Phase.SUMMARIZING) }
                     val sb = StringBuilder(chunks[0])
-                    for (chunk in chunks.drop(1).take(SlidePipeline.MAX_CHUNKS - 1)) {
+                    val rest = chunks.drop(1).take(SlidePipeline.MAX_CHUNKS - 1)
+                    val sumStep = begin(app.getString(R.string.activity_summarizing, rest.size))
+                    for (chunk in rest) {
                         val res = call(
                             system = SlidePipeline.summarySystem(),
                             user = SlidePipeline.summaryUser(SlidePipeline.truncate(chunk, SlidePipeline.CHUNK_CHARS)),
@@ -168,13 +191,25 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                         else SlidePipeline.truncate(chunk, 200)
                         sb.append("\n- ").append(text)
                     }
+                    end(sumStep, app.getString(R.string.activity_summarized, rest.size))
                     condensed = sb.toString()
                 }
 
+                lastNotes = condensed
+
                 // 2) Taslak (başlık + slayt başlıkları)
                 if (!cancelRequested) _state.update { it.copy(phase = Phase.DRAFTING) }
+                val outlineStep = begin(app.getString(R.string.activity_outline), ActivityKind.OUTLINE)
+                val retriesBeforeOutline = usage.retries
                 val outline = if (cancelRequested) SlidePipeline.fallbackOutline(condensed)
                 else generateOutline(condensed, usage)
+                end(outlineStep, app.getString(R.string.activity_outline_done, outline.title, outline.items.size))
+                if (usage.retries > retriesBeforeOutline) {
+                    note(app.getString(R.string.activity_outline_retry), ActivityStatus.NOTE)
+                }
+                for ((i, item) in outline.items.withIndex()) {
+                    note(app.getString(R.string.activity_outline_item, i + 1, item.title))
+                }
 
                 // 3) Slayt slayt üretim
                 val produced = mutableListOf<Slide>()
@@ -189,16 +224,41 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                     for ((index, item) in outline.items.withIndex()) {
                         if (cancelRequested) break
                         _state.update { it.copy(slideCurrent = index + 1) }
+                        val step = begin(app.getString(R.string.activity_slide_writing, index + 1, item.title), ActivityKind.SLIDE)
+                        val retriesBefore = usage.retries
+                        val fallbacksBefore = usage.fallbacks
                         val slide = generateSlide(condensed, outline, index, produced.map { it.title }, usage)
-                        if (cancelRequested) break
+                        if (cancelRequested) {
+                            end(step, app.getString(R.string.activity_slide_stopped, index + 1), ActivityStatus.NOTE)
+                            break
+                        }
+                        val usedFallback = usage.fallbacks > fallbacksBefore
+                        val retried = usage.retries > retriesBefore
+                        if (usedFallback) {
+                            end(step, app.getString(R.string.activity_slide_fallback, index + 1, slide.title), ActivityStatus.WARN)
+                        } else {
+                            end(step, app.getString(R.string.activity_slide_added, index + 1, slide.title))
+                            if (retried) note(app.getString(R.string.activity_slide_retried, index + 1), ActivityStatus.NOTE)
+                        }
                         produced.add(slide)
                         val pages = SlideLayouter.layout(produced)
+                        val ownPages = SlideLayouter.layout(listOf(slide)).size
+                        if (ownPages > 1) {
+                            note(app.getString(R.string.activity_slide_split, index + 1, ownPages), ActivityStatus.NOTE)
+                        }
                         _state.update { it.copy(slides = produced.toList(), pages = pages) }
                     }
                 }
 
-                finish(if (cancelRequested) Phase.CANCELLED else Phase.DONE, usage, produced)
+                if (cancelRequested) {
+                    note(app.getString(R.string.activity_stopped), ActivityStatus.NOTE)
+                    finish(Phase.CANCELLED, usage, produced)
+                } else {
+                    note(app.getString(R.string.activity_finished, produced.size), ActivityStatus.DONE)
+                    finish(Phase.DONE, usage, produced)
+                }
             } catch (t: Throwable) {
+                note(app.getString(R.string.activity_error, t.message ?: t.javaClass.simpleName), ActivityStatus.WARN)
                 _state.update {
                     it.copy(
                         running = false,
@@ -383,6 +443,148 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         backend.cancel()
     }
 
+    private fun begin(text: String, kind: ActivityKind = ActivityKind.INFO): Int {
+        val id = ++activityId
+        _state.update {
+            it.copy(activity = (it.activity + ActivityEntry(id, text, ActivityStatus.RUNNING, kind)).takeLast(MAX_ACTIVITY))
+        }
+        return id
+    }
+
+    private fun end(id: Int, text: String, status: ActivityStatus = ActivityStatus.DONE) {
+        _state.update { s ->
+            s.copy(activity = s.activity.map { if (it.id == id) it.copy(text = text, status = status) else it })
+        }
+    }
+
+    private fun note(text: String, status: ActivityStatus = ActivityStatus.DONE) {
+        val id = ++activityId
+        _state.update {
+            it.copy(activity = (it.activity + ActivityEntry(id, text, status)).takeLast(MAX_ACTIVITY))
+        }
+    }
+
+    // ---- Slayt düzenleme ----
+
+    /** Slaytın metnini değiştirir; sayfalar yeniden yerleştirilir. */
+    fun editSlide(index: Int, title: String, bullets: List<String>, highlight: String) {
+        val old = _state.value.slides.getOrNull(index) ?: return
+        val cleanBullets = bullets.map { it.trim() }.filter { it.isNotEmpty() }.take(6)
+        if (cleanBullets.isEmpty()) return
+        val updated = old.copy(
+            title = title.trim().ifEmpty { old.title },
+            bullets = cleanBullets,
+            highlight = highlight.trim(),
+        )
+        setSlides(_state.value.slides.toMutableList().also { it[index] = updated })
+        val changed = buildList {
+            if (updated.title != old.title) add(app.getString(R.string.field_title))
+            if (updated.bullets != old.bullets) add(app.getString(R.string.field_bullets))
+            if (updated.highlight != old.highlight) add(app.getString(R.string.field_highlight))
+        }
+        if (changed.isNotEmpty()) {
+            note(app.getString(R.string.activity_slide_edited, index + 1, changed.joinToString(", ")))
+        }
+    }
+
+    /** Slaytı siler; son slayt silinmez. */
+    fun deleteSlide(index: Int) {
+        val slides = _state.value.slides
+        if (index !in slides.indices || slides.size <= 1) return
+        if (_state.value.running || _state.value.regeneratingIndex != null) return
+        val removed = slides[index]
+        setSlides(slides.toMutableList().also { it.removeAt(index) })
+        note(app.getString(R.string.activity_slide_deleted, index + 1, removed.title), ActivityStatus.NOTE)
+    }
+
+    /** Slaytı [delta] kadar yukarı (-1) veya aşağı (+1) taşır. */
+    fun moveSlide(index: Int, delta: Int) {
+        val slides = _state.value.slides
+        val target = index + delta
+        if (index !in slides.indices || target !in slides.indices) return
+        if (_state.value.running || _state.value.regeneratingIndex != null) return
+        val list = slides.toMutableList()
+        val moved = list.removeAt(index)
+        list.add(target, moved)
+        setSlides(list)
+        val dir = app.getString(if (delta < 0) R.string.move_up else R.string.move_down)
+        note(app.getString(R.string.activity_slide_moved, index + 1, dir, moved.title), ActivityStatus.NOTE)
+    }
+
+    /** Tek slaytı model ile yeniden üretir; sonuç geçersizse eski slayt kalır. */
+    fun regenerateSlide(index: Int) {
+        val s = _state.value
+        val uriStr = s.modelUri ?: return
+        if (s.running || s.regeneratingIndex != null || _chat.value.running) return
+        val slides = s.slides
+        val old = slides.getOrNull(index) ?: return
+        val outline = Outline(
+            title = s.presentationTitle ?: old.title,
+            items = slides.map { OutlineItem(it.title, it.layout) },
+        )
+        val notes = SlidePipeline.truncate(lastNotes.ifBlank { s.input }, 1400)
+        val threads = threads()
+        val step = begin(app.getString(R.string.activity_slide_regenerating, index + 1, old.title), ActivityKind.SLIDE)
+        _state.update { it.copy(regeneratingIndex = index, errorDetail = null) }
+        cancelRequested = false
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (!ensureModelLoaded(uriStr, threads)) {
+                    end(step, app.getString(R.string.activity_model_failed), ActivityStatus.WARN)
+                    _state.update { it.copy(regeneratingIndex = null) }
+                    return@launch
+                }
+                val usage = Usage()
+                val others = slides.mapIndexedNotNull { i, sl -> if (i == index) null else sl.title }
+                val fresh = generateWithRetry(
+                    system = SlidePipeline.slideSystem(),
+                    user = SlidePipeline.slideUser(outline.title, outline, index, notes, others),
+                    schema = SlideSchemas.SLIDE,
+                    maxTokens = SlidePipeline.SLIDE_TOKENS,
+                    usage = usage,
+                    fallback = { old },
+                    parse = { SlidePipeline.parseSlide(it, index + 1) },
+                )
+                val current = _state.value.slides
+                when {
+                    cancelRequested ->
+                        end(step, app.getString(R.string.activity_slide_regen_cancelled, index + 1), ActivityStatus.NOTE)
+                    usage.fallbacks > 0 ->
+                        end(step, app.getString(R.string.activity_slide_regen_failed, index + 1), ActivityStatus.WARN)
+                    else -> {
+                        if (index in current.indices) {
+                            setSlides(current.toMutableList().also { it[index] = fresh.copy(number = index + 1) })
+                        }
+                        end(step, app.getString(R.string.activity_slide_regenerated, index + 1, fresh.title))
+                    }
+                }
+                _state.update { it.copy(regeneratingIndex = null, liveOutput = "") }
+            } catch (t: Throwable) {
+                end(step, app.getString(R.string.activity_error, t.message ?: t.javaClass.simpleName), ActivityStatus.WARN)
+                _state.update {
+                    it.copy(
+                        regeneratingIndex = null,
+                        liveOutput = "",
+                        errorDetail = t.message ?: t.javaClass.simpleName,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Slaytları numaralandırır ve önizleme sayfalarını yeniden hesaplar. */
+    private fun setSlides(slides: List<Slide>) {
+        val renumbered = slides.mapIndexed { i, s -> s.copy(number = i + 1) }
+        _state.update {
+            it.copy(
+                slides = renumbered,
+                pages = SlideLayouter.layout(renumbered),
+                exportMessage = null,
+            )
+        }
+    }
+
     // ---- Dışa aktarma ----
 
     fun exportPdf(uri: Uri) = export(uri) { out, pages -> PdfExporter.write(pages, out) }
@@ -513,6 +715,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         const val CONTEXT_SIZE = 2048
         const val CHAT_TOKENS = 320
         const val CHAT_BUDGET_CHARS = 3000
+        const val MAX_ACTIVITY = 40
         const val CHAT_SYSTEM =
             "You are a helpful, concise assistant in a chat. Answer in the same language as the user's message. " +
                 "Keep answers short and direct, at most 3 short sentences. Do not use markdown."
@@ -532,5 +735,7 @@ private fun PresentationUiState.clearedRun(): PresentationUiState = copy(
     errorDetail = null,
     exporting = false,
     exportMessage = null,
+    regeneratingIndex = null,
+    activity = emptyList(),
     metrics = Metrics(),
 )
