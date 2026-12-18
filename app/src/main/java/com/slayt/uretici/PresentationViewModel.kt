@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
@@ -247,6 +248,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 ModelDownloader.download(
                     url = model.url,
                     target = target,
+                    expectedSize = model.sizeBytes,
                     expectedSha256 = model.sha256,
                     isCancelled = { downloadCancelled },
                     onConnection = { downloadConnection = it },
@@ -471,8 +473,12 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         } else null
         _state.update { it.copy(modeNotice = notice) }
 
-        val pfd = app.contentResolver.openFileDescriptor(Uri.parse(uriStr), "r")
-            ?: throw IllegalStateException("Dosya açılamadı")
+        val uri = Uri.parse(uriStr)
+        val pfd = if (uri.scheme == "file") {
+            ParcelFileDescriptor.open(File(uri.path ?: ""), ParcelFileDescriptor.MODE_READ_ONLY)
+        } else {
+            app.contentResolver.openFileDescriptor(uri, "r")
+        } ?: throw IllegalStateException("Dosya açılamadı")
         val fd = pfd.detachFd()
 
         val t0 = SystemClock.elapsedRealtime()
