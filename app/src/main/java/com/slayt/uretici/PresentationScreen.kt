@@ -67,6 +67,7 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
     val chat by vm.chat.collectAsState()
     val settings by AppSettingsStore.settings.collectAsState()
     var showOfflineDialog by rememberSaveable { mutableStateOf(false) }
+    var askResearch by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::selectModel)
     }
@@ -115,8 +116,7 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
                 if (state.running) {
                     vm.cancel()
                 } else if (settings.internetEnabled) {
-                    askNotifications()
-                    vm.run(research = true)
+                    askResearch = true
                 } else {
                     showOfflineDialog = true
                 }
@@ -128,6 +128,21 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
         StatusLine(state)
         InternetCard()
         PreviewCard(state, vm, pdfLauncher::launch, pptxLauncher::launch)
+        if (askResearch) {
+            ResearchPermissionDialog(
+                onDismiss = { askResearch = false },
+                onAllow = {
+                    askResearch = false
+                    askNotifications()
+                    vm.run(research = true)
+                },
+                onNoResearch = {
+                    askResearch = false
+                    askNotifications()
+                    vm.run(research = false)
+                },
+            )
+        }
         if (showOfflineDialog) {
             OfflineDialog(
                 onDismiss = { showOfflineDialog = false },
@@ -479,6 +494,26 @@ private fun ms(value: Long?): String =
 @Composable
 private fun InternetCard() {
     val settings by AppSettingsStore.settings.collectAsState()
+    var askPermission by remember { mutableStateOf(false) }
+    if (askPermission) {
+        AlertDialog(
+            onDismissRequest = { askPermission = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(stringResource(R.string.internet_permission_title)) },
+            text = { Text(stringResource(R.string.internet_permission_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    AppSettingsStore.setInternet(true)
+                    askPermission = false
+                }) { Text(stringResource(R.string.internet_permission_allow)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askPermission = false }) {
+                    Text(stringResource(R.string.internet_permission_deny))
+                }
+            },
+        )
+    }
     SectionCard {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -499,7 +534,7 @@ private fun InternetCard() {
             Spacer(Modifier.width(12.dp))
             Switch(
                 checked = settings.internetEnabled,
-                onCheckedChange = { AppSettingsStore.setInternet(it) },
+                onCheckedChange = { on -> if (on) askPermission = true else AppSettingsStore.setInternet(false) },
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                     checkedTrackColor = MaterialTheme.colorScheme.primary,
@@ -510,6 +545,45 @@ private fun InternetCard() {
             )
         }
     }
+}
+
+@Composable
+private fun ResearchPermissionDialog(
+    onDismiss: () -> Unit,
+    onAllow: () -> Unit,
+    onNoResearch: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(R.string.research_permission_title), color = MaterialTheme.colorScheme.onSurface) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.research_permission_text),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
+                PillButton(
+                    text = stringResource(R.string.research_permission_allow),
+                    onClick = onAllow,
+                    filled = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                PillButton(
+                    text = stringResource(R.string.research_permission_no_research),
+                    onClick = onNoResearch,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.slide_edit_cancel))
+            }
+        },
+    )
 }
 
 @Composable

@@ -318,6 +318,14 @@
     <string name="agent_animation_desc">Geçiş ve öğe animasyonları. Ana anahtar kapalıyken pasiftir.</string>
     <string name="agent_writer_off">Yazar ajanı kapalı: basit bölme kullanıldı, kalite düşebilir.</string>
     <string name="agent_research_off">Araştırma ajanı kapalı: araştırma atlandı.</string>
+    <string name="sources_slide_title">Kaynaklar</string>
+    <string name="sources_slide_title_en">Sources</string>
+    <string name="sources_slide_item">%1$s — %2$s</string>
+    <string name="activity_sources_added">Kaynakça slaytı eklendi (%1$d kaynak)</string>
+    <string name="research_permission_title">Araştırma izni</string>
+    <string name="research_permission_text">İnternet açık. Araştırma ajanı kaynak toplamak için ağa bağlanacak. İzin veriyor musun?</string>
+    <string name="research_permission_allow">İzin ver ve araştır</string>
+    <string name="research_permission_no_research">Araştırmasız üret</string>
     <string name="agent_core">Çekirdek</string>
     <string name="agent_metrics_title">Ajan ölçümleri</string>
     <string name="agent_metrics_empty">Henüz ölçüm yok. Bir sunum üret ve buradan karşılaştır.</string>

@@ -424,6 +424,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 val usage = Usage()
                 var sourceText = input
                 var images: List<String> = emptyList()
+                var sources: List<ResearchSource> = emptyList()
 
                 // 0) İnternet açıksa: plan yap, güvenilir bilgi topla, fotoğraf indir.
                 if (research) {
@@ -434,8 +435,17 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                     } else if (!WebResearch.isOnline(app)) {
                         note(app.getString(R.string.activity_research_offline), ActivityStatus.WARN)
                     } else {
+                        val researchStart = SystemClock.elapsedRealtime()
+                        val researchTokens = usage.genTokens
                         val outcome = runResearch(input, usage)
                         images = outcome.images
+                        sources = outcome.sources
+                        recordAgent(
+                            AgentId.RESEARCH,
+                            SystemClock.elapsedRealtime() - researchStart,
+                            usage.genTokens - researchTokens,
+                            ok = !cancelRequested,
+                        )
                         if (outcome.notes.isNotBlank()) {
                             sourceText = input + "\n\n" + app.getString(R.string.research_notes_label) + "\n" + outcome.notes
                         }
@@ -507,7 +517,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 val initialCheckpoint = Checkpoint(outline, condensed, emptyList())
                 CheckpointStore.save(app.filesDir, initialCheckpoint)
                 if (!cancelRequested) _state.update { it.copy(resume = initialCheckpoint) }
-                val produced = produceSlides(outline, condensed, emptyList(), usage, images, lang)
+                val produced = produceSlides(outline, condensed, emptyList(), usage, images, lang, sources)
                 finishFrom(usage, produced)
             } catch (t: Throwable) {
                 failRun(t)
@@ -526,6 +536,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         usage: Usage,
         images: List<String> = emptyList(),
         lang: String = AgentPrompts.outputLanguage(condensed),
+        sources: List<ResearchSource> = emptyList(),
     ): List<Slide> {
         val produced = initial.toMutableList()
         if (cancelRequested) return produced
@@ -603,6 +614,26 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 )
             }
             updateWork(app.getString(R.string.notif_slide_done, produced.size, total), produced.size * 100 / total)
+        }
+        // Araştırma ajanı kaynak bulduysa kaynakça slaytı sona eklenir.
+        if (!cancelRequested && sources.isNotEmpty() && produced.none { it.title == sourcesTitle(lang) }) {
+            val refsSlide = buildSourcesSlide(sources, lang, produced.size + 1)
+            produced.add(refsSlide)
+            val pages = TypographyAgent.layout(produced) { ms ->
+                recordAgent(AgentId.TYPOGRAPHY, ms, 0, ok = true)
+            }
+            val checkpoint = Checkpoint(outline, condensed, produced.toList())
+            CheckpointStore.save(app.filesDir, checkpoint)
+            _state.update {
+                it.copy(
+                    slides = produced.toList(),
+                    pages = pages,
+                    slideCurrent = produced.size,
+                    resume = checkpoint,
+                    thermal = DeviceHealth.read(app),
+                )
+            }
+            note(app.getString(R.string.activity_sources_added, sources.size), ActivityStatus.DONE)
         }
         if (designOn && !cancelRequested && produced.isNotEmpty()) {
             runDesignPass(outline, condensed, produced, usage, lang)
@@ -688,7 +719,31 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    private class ResearchOutcome(val notes: String, val images: List<String>)
+    private class ResearchOutcome(
+        val notes: String,
+        val images: List<String>,
+        val sources: List<ResearchSource> = emptyList(),
+    )
+
+    private fun sourcesTitle(lang: String): String = app.getString(
+        if (lang == "Turkish") R.string.sources_slide_title else R.string.sources_slide_title_en,
+    )
+
+    /** Araştırma kaynaklarından kaynakça slaytı üretir; bağlantılar slayt notuna da yazılır. */
+    private fun buildSourcesSlide(sources: List<ResearchSource>, lang: String, number: Int): Slide {
+        val bullets = sources.take(5).map { s ->
+            val link = s.url.removePrefix("https://").removePrefix("http://").trimEnd('/')
+            if (link.isBlank()) s.title else app.getString(R.string.sources_slide_item, s.title, link)
+        }
+        return Slide(
+            number = number,
+            title = sourcesTitle(lang),
+            bullets = bullets,
+            highlight = "",
+            layout = SlideLayout.MADDE_LISTESI,
+            notes = sources.joinToString("\n") { "${it.title}: ${it.url}" },
+        )
+    }
 
     /** İnternet araştırması: önce plan, sonra güvenilir kaynaklar, özet ve fotoğraflar. */
     private suspend fun runResearch(input: String, usage: Usage): ResearchOutcome {
@@ -774,7 +829,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             }
             _state.update { it.copy(researchImages = images) }
         }
-        return ResearchOutcome(notesText, images)
+        return ResearchOutcome(notesText, images, sources)
     }
 
     /** Canlı izleme sayfası için pil/sıcaklık bilgisini tazeler. */
@@ -847,7 +902,14 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 )
                 val usage = Usage()
                 val images = _state.value.researchImages.ifEmpty { cp.slides.mapNotNull { it.image }.distinct() }
-                val produced = produceSlides(cp.outline, cp.notes, cp.slides, usage, images)
+                val produced = produceSlides(
+                    cp.outline,
+                    cp.notes,
+                    cp.slides,
+                    usage,
+                    images,
+                    sources = _state.value.researchSources,
+                )
                 finishFrom(usage, produced)
             } catch (t: Throwable) {
                 failRun(t)
