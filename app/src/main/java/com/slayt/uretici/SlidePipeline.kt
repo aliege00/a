@@ -70,6 +70,31 @@ object SlideSchemas {
   "additionalProperties": false
 }
 """
+    /** Tasarım ajanı: her slayt için düzen, vurgu ve tema çeşidi. */
+    const val DESIGN = """
+{
+  "type": "object",
+  "properties": {
+    "slides": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "properties": {
+          "layout": { "type": "string", "enum": ["baslik", "iki_sutun", "madde_listesi", "ozet"] },
+          "emphasis": { "type": "string", "enum": ["none", "title", "highlight"] },
+          "theme_variant": { "type": "string", "enum": ["default", "accent", "minimal"] }
+        },
+        "required": ["layout", "emphasis", "theme_variant"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["slides"],
+  "additionalProperties": false
+}
+"""
 }
 
 data class ResearchPlan(val plan: List<String>, val queries: List<String>)

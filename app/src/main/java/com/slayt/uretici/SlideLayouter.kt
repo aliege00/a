@@ -6,6 +6,8 @@ object SlideStyle {
     const val HEIGHT = 720f
     const val BG = 0xFF000000.toInt()
     const val BLUE = 0xFF2F7DF6.toInt()
+    const val ACCENT_LIGHT = 0xFF8BB8FF.toInt()
+    const val ACCENT_DARK = 0xFF0E2A52.toInt()
     const val WHITE = 0xFFFFFFFF.toInt()
     const val MUTED = 0xB3FFFFFF.toInt()
     const val MARGIN = 72f
@@ -47,6 +49,14 @@ data class FittedSlide(
     val slideIndex: Int = 0,
     /** Bu sayfada gösterilecek fotoğrafın yerel yolu; yoksa null. */
     val imagePath: String? = null,
+    /** Tasarım ajanının seçtiği vurgu rengi (çubuk ve vurgu metni). */
+    val accent: Int = SlideStyle.BLUE,
+    /** Üstteki vurgu çubuğunun genişliği. */
+    val barW: Float = SlideStyle.BAR_W,
+    /** Üstteki vurgu çubuğu çizilsin mi. */
+    val showBar: Boolean = true,
+    /** Vurgu metninin arkasına kutu çizilsin mi. */
+    val highlightBox: Boolean = false,
 )
 
 /**
@@ -145,16 +155,27 @@ object SlideLayouter {
     }
 
     private fun build(slide: Slide, body: List<TextBlock>, imagePath: String? = null): FittedSlide {
+        val accent = if (slide.variant == ThemeVariant.ACCENT) SlideStyle.ACCENT_LIGHT else SlideStyle.BLUE
         val blocks = mutableListOf<TextBlock>()
         blocks.add(titleBlock(slide))
         blocks.addAll(body)
-        blocks.add(highlightBlock(slide.highlight))
-        return FittedSlide(number = 0, title = slide.title, blocks = blocks, imagePath = imagePath)
+        blocks.add(highlightBlock(slide.highlight, accent))
+        return FittedSlide(
+            number = 0,
+            title = slide.title,
+            blocks = blocks,
+            imagePath = imagePath,
+            accent = accent,
+            barW = if (slide.variant == ThemeVariant.ACCENT) 220f else SlideStyle.BAR_W,
+            showBar = slide.variant != ThemeVariant.MINIMAL,
+            highlightBox = slide.emphasis == Emphasis.HIGHLIGHT && slide.highlight.isNotBlank(),
+        )
     }
 
     private fun titleBlock(slide: Slide): TextBlock {
-        val maxSize = if (slide.layout == SlideLayout.BASLIK) 64f else 52f
-        val align = if (slide.layout == SlideLayout.BASLIK) TextBlock.CENTER else TextBlock.LEFT
+        val big = slide.layout == SlideLayout.BASLIK || slide.emphasis == Emphasis.TITLE
+        val maxSize = if (big) 64f else 52f
+        val align = if (big) TextBlock.CENTER else TextBlock.LEFT
         var size = maxSize
         while (size >= 28f) {
             val lines = wrap(slide.title, CONTENT_W, size, bold = true)
@@ -171,12 +192,12 @@ object SlideLayouter {
         return TextBlock(lines.ifEmpty { listOf(slide.title) }, M, TITLE_Y, CONTENT_W, TITLE_H, 28f, true, SlideStyle.WHITE, align)
     }
 
-    private fun highlightBlock(text: String): TextBlock {
+    private fun highlightBlock(text: String, color: Int): TextBlock {
         var size = 30f
         while (size >= 18f) {
             val lines = wrap(text, CONTENT_W, size, bold = true)
             if (lines.size <= 2 && lines.size * size * LINE <= HIGHLIGHT_H) {
-                return TextBlock(lines, M, HIGHLIGHT_Y, CONTENT_W, HIGHLIGHT_H, size, true, SlideStyle.BLUE)
+                return TextBlock(lines, M, HIGHLIGHT_Y, CONTENT_W, HIGHLIGHT_H, size, true, color)
             }
             size -= 2f
         }
@@ -185,7 +206,7 @@ object SlideLayouter {
         if (all.size > 2 && lines.isNotEmpty()) {
             lines[lines.lastIndex] = ellipsize(lines.last(), 18f, CONTENT_W, bold = true)
         }
-        return TextBlock(lines.ifEmpty { listOf(text) }, M, HIGHLIGHT_Y, CONTENT_W, HIGHLIGHT_H, 18f, true, SlideStyle.BLUE)
+        return TextBlock(lines.ifEmpty { listOf(text) }, M, HIGHLIGHT_Y, CONTENT_W, HIGHLIGHT_H, 18f, true, color)
     }
 
     private fun splitGroups(bullets: List<String>): List<List<String>> {

@@ -99,6 +99,12 @@ data class PresentationUiState(
     val fontMessage: String? = null,
     /** Ajan başına çalışma, token, süre ve RAM ölçümleri. */
     val agentMetrics: Map<AgentId, AgentMetric> = emptyMap(),
+    /** Son üretimlerin ölçüm raporları; en yeni başta, en çok 10 kayıt. */
+    val reports: List<RunReport> = emptyList(),
+    /** Son üretimin toplam süresi (ms). */
+    val lastRunMs: Long? = null,
+    /** Son üretimin başlangıç pil/sıcaklık anlık görüntüsü. */
+    val startHealth: HealthSnapshot? = null,
 )
 
 data class ChatMessage(val fromUser: Boolean, val text: String)
@@ -140,6 +146,8 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     @Volatile private var downloadConnection: HttpURLConnection? = null
     @Volatile private var workActive = false
     private var lowBatteryNoted = false
+    private var runStartElapsed = 0L
+    private var runStartHealth: HealthSnapshot? = null
 
     private val _state = MutableStateFlow(
         PresentationUiState(
@@ -152,6 +160,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             downloadedIds = scanDownloaded(),
             thermal = DeviceHealth.read(app),
             input = app.getString(R.string.input_default),
+            reports = RunReports.load(app),
         )
     )
     val state: StateFlow<PresentationUiState> = _state.asStateFlow()
@@ -390,12 +399,16 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         val input = s.input.trim().ifEmpty { app.getString(R.string.input_default) }
         val threads = threads()
 
+        val startHealth = DeviceHealth.snapshot(app)
+        runStartHealth = startHealth
+        runStartElapsed = SystemClock.elapsedRealtime()
         _state.update {
             it.clearedRun().copy(
                 running = true,
                 phase = Phase.LOADING_MODEL,
                 metrics = Metrics(threads = threads),
                 thermal = DeviceHealth.read(app),
+                startHealth = startHealth,
             )
         }
         cancelRequested = false
@@ -515,6 +528,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         val produced = initial.toMutableList()
         if (cancelRequested) return produced
         var writerOffNoted = false
+        val designOn = agentOn(AgentId.DESIGN)
         _state.update {
             it.copy(
                 phase = Phase.GENERATING_SLIDES,
@@ -552,7 +566,9 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 usage.genTokens - writeTokens,
                 ok = writerOn && usage.fallbacks == fallbacksBefore,
             )
-            val slide = if (rawSlide.image == null) rawSlide.copy(image = images.getOrNull(index)) else rawSlide
+            val withImage = if (rawSlide.image == null) rawSlide.copy(image = images.getOrNull(index)) else rawSlide
+            // Tasarım ajanı açıksa önce kural önerisi uygulanır; model onayı slaytlar bitince tek çağrıyla alınır.
+            val slide = if (designOn) DesignAgent.applyRule(withImage, index, total) else withImage
             if (cancelRequested) {
                 end(step, app.getString(R.string.activity_slide_stopped, index + 1), ActivityStatus.NOTE)
                 break
@@ -586,7 +602,63 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             }
             updateWork(app.getString(R.string.notif_slide_done, produced.size, total), produced.size * 100 / total)
         }
+        if (designOn && !cancelRequested && produced.isNotEmpty()) {
+            runDesignPass(outline, condensed, produced, usage, lang)
+        }
         return produced
+    }
+
+    /**
+     * Tasarım ajanının model çağrısı: tüm slaytlar için düzen, vurgu ve tema çeşidi ister.
+     * Sonuç geçersizse kural önerisi kalır. Yalnızca tasarım alanları değişir; metin korunur.
+     */
+    private suspend fun runDesignPass(
+        outline: Outline,
+        condensed: String,
+        produced: MutableList<Slide>,
+        usage: Usage,
+        lang: String,
+    ) {
+        val step = begin(app.getString(R.string.activity_design), ActivityKind.SLIDE)
+        val start = SystemClock.elapsedRealtime()
+        val tokensBefore = usage.genTokens
+        val fallbacksBefore = usage.fallbacks
+        val pass = generateWithRetry<DesignPass?>(
+            system = AgentPrompts.designSystem(lang),
+            user = DesignAgent.userPrompt(outline.title, produced),
+            schema = SlideSchemas.DESIGN,
+            maxTokens = 260,
+            usage = usage,
+            fallback = { null },
+            parse = { DesignAgent.parse(it, produced.size)?.let(::DesignPass) },
+        )
+        val choices = pass?.choices
+        val ok = choices != null && usage.fallbacks == fallbacksBefore && !cancelRequested
+        recordAgent(
+            AgentId.DESIGN,
+            SystemClock.elapsedRealtime() - start,
+            usage.genTokens - tokensBefore,
+            ok = ok,
+        )
+        if (choices != null && !cancelRequested) {
+            for (i in produced.indices) produced[i] = DesignAgent.apply(produced[i], choices[i])
+            val pages = TypographyAgent.layout(produced) { ms ->
+                recordAgent(AgentId.TYPOGRAPHY, ms, 0, ok = true)
+            }
+            val checkpoint = Checkpoint(outline, condensed, produced.toList())
+            CheckpointStore.save(app.filesDir, checkpoint)
+            _state.update {
+                it.copy(
+                    slides = produced.toList(),
+                    pages = pages,
+                    resume = checkpoint,
+                    thermal = DeviceHealth.read(app),
+                )
+            }
+            end(step, app.getString(R.string.activity_design_done, produced.size))
+        } else {
+            end(step, app.getString(R.string.activity_design_failed), ActivityStatus.WARN)
+        }
     }
 
     /** Sıcaklık ve pili okur; sıcaksa iptal edilebilir bekleme ekler, düşük pilde uyarır. */
@@ -741,6 +813,9 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             return
         }
         val threads = threads()
+        val startHealth = DeviceHealth.snapshot(app)
+        runStartHealth = startHealth
+        runStartElapsed = SystemClock.elapsedRealtime()
         _state.update {
             it.clearedRun().copy(
                 running = true,
@@ -754,6 +829,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 researchImages = cp.slides.mapNotNull { it.image }.distinct(),
                 metrics = Metrics(threads = threads),
                 thermal = DeviceHealth.read(app),
+                startHealth = startHealth,
             )
         }
         cancelRequested = false
@@ -813,14 +889,17 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     private fun failRun(t: Throwable) {
         stopWork()
         note(app.getString(R.string.activity_error, t.message ?: t.javaClass.simpleName), ActivityStatus.WARN)
+        val elapsed = elapsedRunMs()
         _state.update {
             it.copy(
                 running = false,
                 phase = Phase.ERROR,
                 errorDetail = t.message ?: t.javaClass.simpleName,
                 thermal = DeviceHealth.read(app),
+                lastRunMs = elapsed,
             )
         }
+        saveReport(Phase.ERROR, elapsed)
         restoreCheckpoint()
     }
 
@@ -1065,6 +1144,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     private fun finish(phase: Phase, usage: Usage, slides: List<Slide>) {
         if (phase == Phase.DONE) CheckpointStore.clear(app.filesDir)
         stopWork()
+        val elapsed = elapsedRunMs()
         _state.update {
             it.copy(
                 running = false,
@@ -1079,8 +1159,68 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 aiBusyLabel = null,
                 metrics = it.metrics.copy(retries = usage.retries, fallbacks = usage.fallbacks),
                 thermal = DeviceHealth.read(app),
+                lastRunMs = elapsed,
             )
         }
+        // İptal edilse de o ana kadarki ölçüm kayda geçer.
+        saveReport(phase, elapsed)
+    }
+
+    private fun elapsedRunMs(): Long =
+        if (runStartElapsed > 0) (SystemClock.elapsedRealtime() - runStartElapsed).coerceAtLeast(0)
+        else _state.value.lastRunMs ?: 0L
+
+    /** Süren ya da biten üretimin ölçüm raporunu düz metin olarak döndürür (panoya kopyalama için). */
+    fun currentReportText(): String {
+        val s = _state.value
+        val status = when (s.phase) {
+            Phase.DONE -> "tamamlandı"
+            Phase.CANCELLED -> "iptal edildi"
+            Phase.ERROR, Phase.LOAD_FAILED -> "hata"
+            Phase.IDLE -> "ölçüm yok"
+            else -> if (s.running) "sürüyor" else s.phase.name.lowercase()
+        }
+        return RunReports.build(
+            context = app,
+            device = s.device,
+            modelName = s.modelName,
+            settings = AppSettingsStore.settings.value,
+            metrics = s.agentMetrics,
+            status = status,
+            slidesDone = s.slides.size,
+            slidesTotal = maxOf(s.slideTotal, s.slides.size),
+            totalMs = elapsedRunMs(),
+            start = runStartHealth ?: s.startHealth,
+            end = DeviceHealth.snapshot(app),
+        )
+    }
+
+    /** Üretim raporunu geçmişe ekler (en çok 10 kayıt) ve duruma yazar. */
+    private fun saveReport(phase: Phase, elapsed: Long) {
+        val status = when (phase) {
+            Phase.DONE -> "tamamlandı"
+            Phase.CANCELLED -> "iptal edildi"
+            Phase.ERROR -> "hata"
+            else -> phase.name.lowercase()
+        }
+        val s = _state.value
+        val text = RunReports.build(
+            context = app,
+            device = s.device,
+            modelName = s.modelName,
+            settings = AppSettingsStore.settings.value,
+            metrics = s.agentMetrics,
+            status = status,
+            slidesDone = s.slides.size,
+            slidesTotal = maxOf(s.slideTotal, s.slides.size),
+            totalMs = elapsed,
+            start = runStartHealth ?: s.startHealth,
+            end = DeviceHealth.snapshot(app),
+        )
+        val list = RunReports.add(app, RunReport(System.currentTimeMillis(), text))
+        _state.update { it.copy(reports = list) }
+        runStartElapsed = 0L
+        runStartHealth = null
     }
 
     fun cancel() {

@@ -100,12 +100,15 @@ object AgentPrompts {
 
     fun designSystem(lang: String): String = header(lang) + "\n\n" +
         "Role: Slide designer. Owned fields: layout, theme_variant, emphasis.\n" +
-        "Task: Choose the layout and visual emphasis for each slide.\n" +
+        "Task: Confirm or improve the rule suggestion for each slide.\n" +
         "Rules:\n" +
-        "- Choose only from the allowed lists.\n" +
-        "- Use two_column only for 4 or more short bullets.\n" +
-        "- emphasis is one of: none, title, highlight, first_bullet. At most one per slide.\n" +
-        "- You cannot change any text."
+        "- layout is one of: baslik, iki_sutun, madde_listesi, ozet.\n" +
+        "- theme_variant is one of: default, accent, minimal.\n" +
+        "- Use iki_sutun only for 4 or more short bullets.\n" +
+        "- emphasis is one of: none, title, highlight. Use highlight at most once per slide.\n" +
+        "- Prefer the rule suggestion unless another choice is clearly better.\n" +
+        "- You cannot change any text.\n" +
+        "Output: JSON with key slides (array of {layout, emphasis, theme_variant}) in the same order and count as the slides."
 
     fun typographySystem(lang: String): String = header(lang) + "\n\n" +
         "Role: Typography and detail specialist. Owned fields: font_role, size_pt, spacing, decorations.\n" +

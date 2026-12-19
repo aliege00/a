@@ -190,7 +190,14 @@ object PptxExporter {
         val font = SlaytFont.current.pptxName
         val shapes = StringBuilder()
         var id = 2
-        shapes.append(rectShape(id++, SlideStyle.BAR_X, SlideStyle.BAR_Y, SlideStyle.BAR_W, SlideStyle.BAR_H, hex(SlideStyle.BLUE)))
+        if (page.showBar) {
+            shapes.append(
+                rectShape(id++, SlideStyle.BAR_X, SlideStyle.BAR_Y, page.barW, SlideStyle.BAR_H, hex(page.accent))
+            )
+        }
+        if (page.highlightBox) {
+            shapes.append(rectShape(id++, 52f, 584f, 1176f, 96f, hex(SlideStyle.ACCENT_DARK)))
+        }
         if (hasImage) {
             shapes.append(pictureShape(id++, SlideStyle.IMG_X, SlideStyle.IMG_Y, SlideStyle.IMG_W, SlideStyle.IMG_H))
         }

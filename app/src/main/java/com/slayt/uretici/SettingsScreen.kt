@@ -41,10 +41,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Ayarlar: temalar, özel tema, yazı tipi ve internet erişimi. */
 @Composable
@@ -71,12 +76,17 @@ fun SettingsTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
             onPickFont = { fontPicker.launch(arrayOf("*/*")) },
         )
         InternetSettingsCard(settings)
-        AgentsCard(settings, state.agentMetrics)
+        AgentsCard(settings, state.agentMetrics, state.reports, vm::currentReportText)
     }
 }
 
 @Composable
-private fun AgentsCard(settings: AppSettings, metrics: Map<AgentId, AgentMetric>) {
+private fun AgentsCard(
+    settings: AppSettings,
+    metrics: Map<AgentId, AgentMetric>,
+    reports: List<RunReport>,
+    currentReport: () -> String,
+) {
     SectionCard {
         CardTitle(stringResource(R.string.agents_title))
         VerticalGap(4)
@@ -164,7 +174,16 @@ private fun AgentsCard(settings: AppSettings, metrics: Map<AgentId, AgentMetric>
             }
         }
         VerticalGap(12)
-        MetricLabel(stringResource(R.string.agent_metrics_title))
+        val clipboard = LocalClipboardManager.current
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            MetricLabel(stringResource(R.string.agent_metrics_title))
+            Spacer(Modifier.weight(1f))
+            PillButton(
+                text = stringResource(R.string.report_copy),
+                onClick = { clipboard.setText(AnnotatedString(currentReport())) },
+                enabled = metrics.isNotEmpty(),
+            )
+        }
         VerticalGap(6)
         if (metrics.isEmpty()) {
             Text(
@@ -209,6 +228,55 @@ private fun AgentsCard(settings: AppSettings, metrics: Map<AgentId, AgentMetric>
                     else -> {}
                 }
                 VerticalGap(2)
+            }
+        }
+        VerticalGap(12)
+        var expanded by remember { mutableStateOf(-1) }
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            MetricLabel(stringResource(R.string.report_history_title))
+            Spacer(Modifier.weight(1f))
+            PillButton(
+                text = stringResource(R.string.report_copy_all),
+                onClick = { clipboard.setText(AnnotatedString(reports.joinToString("\n\n") { it.text })) },
+                enabled = reports.isNotEmpty(),
+            )
+        }
+        VerticalGap(6)
+        if (reports.isEmpty()) {
+            Text(
+                text = stringResource(R.string.report_history_empty),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+        } else {
+            reports.forEachIndexed { index, report ->
+                val stamp = remember(report.timestamp) {
+                    SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(report.timestamp))
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { expanded = if (expanded == index) -1 else index }
+                        .padding(vertical = 6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.report_history_row, stamp),
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (expanded == index) {
+                        VerticalGap(4)
+                        Text(
+                            text = report.text,
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                            fontSize = 10.sp,
+                            lineHeight = 15.sp,
+                        )
+                    }
+                }
             }
         }
     }

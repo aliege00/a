@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
 
 /** Pil ve sıcaklık anlık görüntüsü. Sıcaklık pil sensöründendir (°C). */
 data class ThermalInfo(
@@ -15,6 +17,13 @@ data class ThermalInfo(
     val lowBattery: Boolean
         get() = batteryPercent != null && batteryPercent <= DeviceHealth.LOW_BATTERY_PERCENT && !charging
 }
+
+/** Üretim başında/sonunda alınan pil, sıcaklık ve termal durum anlık görüntüsü. */
+data class HealthSnapshot(
+    val tempC: Double?,
+    val batteryPercent: Int?,
+    val thermalName: String?,
+)
 
 /** Isı ve pil izleme. Sıcak cihazda slaytlar arasında bekleme eklenir, düşük pilde uyarılır. */
 object DeviceHealth {
@@ -46,6 +55,41 @@ object DeviceHealth {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Cihazın çip (SoC) adı; bilinmiyorsa boş döner. */
+    fun socModel(): String {
+        val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else null
+        val unknown = Build.UNKNOWN
+        return soc?.takeIf { it.isNotBlank() && it != unknown }
+            ?: Build.HARDWARE?.takeIf { it.isNotBlank() && it != unknown }
+            ?: Build.BOARD.orEmpty()
+    }
+
+    /** Termal API durum adı; API 29 altında veya okunamazsa null. */
+    private fun thermalName(context: Context): String? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return null
+            when (pm.currentThermalStatus) {
+                PowerManager.THERMAL_STATUS_NONE -> "yok"
+                PowerManager.THERMAL_STATUS_LIGHT -> "hafif"
+                PowerManager.THERMAL_STATUS_MODERATE -> "orta"
+                PowerManager.THERMAL_STATUS_SEVERE -> "ciddi"
+                PowerManager.THERMAL_STATUS_CRITICAL -> "kritik"
+                PowerManager.THERMAL_STATUS_EMERGENCY -> "acil"
+                PowerManager.THERMAL_STATUS_SHUTDOWN -> "kapanma"
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Ölçüm raporu için pil, pil sıcaklığı ve termal durumu tek seferde okur. */
+    fun snapshot(context: Context): HealthSnapshot {
+        val info = read(context)
+        return HealthSnapshot(info.tempC, info.batteryPercent, thermalName(context))
     }
 
     /** Pil ve sıcaklık bilgisini okur; okunamazsa boş değer döner. */

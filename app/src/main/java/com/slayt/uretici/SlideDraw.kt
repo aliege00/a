@@ -23,14 +23,33 @@ object SlideDraw {
             drawImage(canvas, image, scale)
         }
 
-        val bar = Paint().apply { color = SlideStyle.BLUE; isAntiAlias = true }
-        canvas.drawRect(
-            SlideStyle.BAR_X * scale,
-            SlideStyle.BAR_Y * scale,
-            (SlideStyle.BAR_X + SlideStyle.BAR_W) * scale,
-            (SlideStyle.BAR_Y + SlideStyle.BAR_H) * scale,
-            bar,
-        )
+        if (slide.showBar) {
+            val bar = Paint().apply { color = slide.accent; isAntiAlias = true }
+            canvas.drawRect(
+                SlideStyle.BAR_X * scale,
+                SlideStyle.BAR_Y * scale,
+                (SlideStyle.BAR_X + slide.barW) * scale,
+                (SlideStyle.BAR_Y + SlideStyle.BAR_H) * scale,
+                bar,
+            )
+        }
+
+        if (slide.highlightBox) {
+            val box = Paint().apply {
+                color = slide.accent
+                alpha = 60
+                isAntiAlias = true
+            }
+            canvas.drawRoundRect(
+                52f * scale,
+                584f * scale,
+                1228f * scale,
+                680f * scale,
+                16f * scale,
+                16f * scale,
+                box,
+            )
+        }
 
         val paint = Paint().apply { isAntiAlias = true }
         for (b in slide.blocks) {

@@ -286,7 +286,7 @@
     <string name="agent_writer">Yazar</string>
     <string name="agent_writer_desc">Başlık, madde, vurgu ve not yazar. Kapalıysa basit bölme kullanılır ve kalite düşer.</string>
     <string name="agent_design">Tasarım</string>
-    <string name="agent_design_desc">Düzen ve vurgu seçer.</string>
+    <string name="agent_design_desc">Düzen, vurgu ve tema çeşidi seçer; metni değiştirmez.</string>
     <string name="agent_typography">Tipografi ve Detay</string>
     <string name="agent_typography_desc">Kural tabanlı boyut, boşluk ve sığdırma. Taşma koruması hep çalışır.</string>
     <string name="agent_animation">Animasyon</string>
@@ -306,4 +306,12 @@
     <string name="internet_permission_text">İnternet açıkken uygulama arama ve fotoğraf için ağa bağlanır. İzin veriyor musun?</string>
     <string name="internet_permission_allow">İzin ver</string>
     <string name="internet_permission_deny">Vazgeç</string>
+    <string name="activity_design">Tasarım: düzen ve vurgu seçiliyor</string>
+    <string name="activity_design_done">Tasarım tamamlandı (%1$d slayt)</string>
+    <string name="activity_design_failed">Tasarım modeli yanıt vermedi; kural önerisi kaldı</string>
+    <string name="report_copy">Kopyala</string>
+    <string name="report_copy_all">Tümünü kopyala</string>
+    <string name="report_history_title">Son üretimler (en çok 10)</string>
+    <string name="report_history_empty">Henüz kayıtlı üretim yok.</string>
+    <string name="report_history_row">%1$s · dokun ve aç</string>
 </resources>
