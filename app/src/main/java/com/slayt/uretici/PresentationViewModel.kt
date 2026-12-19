@@ -566,7 +566,9 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 if (retried) note(app.getString(R.string.activity_slide_retried, index + 1), ActivityStatus.NOTE)
             }
             produced.add(slide)
-            val pages = SlideLayouter.layout(produced)
+            val pages = TypographyAgent.layout(produced) { ms ->
+                recordAgent(AgentId.TYPOGRAPHY, ms, 0, ok = true)
+            }
             val ownPages = SlideLayouter.layout(listOf(slide)).size
             if (ownPages > 1) {
                 note(app.getString(R.string.activity_slide_split, index + 1, ownPages), ActivityStatus.NOTE)
