@@ -182,6 +182,29 @@ fun EditorScreen(vm: PresentationViewModel, modifier: Modifier = Modifier) {
                     enabled = !busy && state.slides.size > 1,
                 )
             }
+            VerticalGap(10)
+            Text(
+                text = stringResource(R.string.slide_agent_title, slideIndex + 1),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            VerticalGap(6)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PillButton(
+                    text = stringResource(R.string.slide_agent_design),
+                    onClick = { vm.runAgentOnSlide(slideIndex, AgentId.DESIGN) },
+                    enabled = !busy && hasModel,
+                )
+                PillButton(
+                    text = stringResource(R.string.slide_agent_typography),
+                    onClick = { vm.runAgentOnSlide(slideIndex, AgentId.TYPOGRAPHY) },
+                    enabled = !busy,
+                )
+            }
             state.regeneratingIndex?.let {
                 VerticalGap(8)
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -194,6 +217,15 @@ fun EditorScreen(vm: PresentationViewModel, modifier: Modifier = Modifier) {
                     )
                     PillButton(text = stringResource(R.string.stop), onClick = vm::cancel)
                 }
+            }
+            state.agentResult?.let { result ->
+                VerticalGap(8)
+                Text(
+                    text = result,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                )
             }
         }
 

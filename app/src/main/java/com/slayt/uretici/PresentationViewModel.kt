@@ -86,6 +86,8 @@ data class PresentationUiState(
     val editorOpen: Boolean = false,
     /** AI düzenlemesi sürerken gösterilen kısa durum yazısı. */
     val aiBusyLabel: String? = null,
+    /** Tek ajan çalıştırmasının sonuç yazısı (düzenleyicide gösterilir). */
+    val agentResult: String? = null,
     /** Diske kaydedilmiş yarım kalan üretim; devam ettirilebilir. */
     val resume: Checkpoint? = null,
     /** Pil ve pil sıcaklığı anlık görüntüsü. */
@@ -1531,6 +1533,152 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /**
+     * Seçili slayta yalnızca [agent] ajanını çalıştırır (Tasarım veya Tipografi).
+     * Diğer slaytların verisine dokunulmaz; sonuç [PresentationUiState.agentResult] içinde gösterilir.
+     */
+    fun runAgentOnSlide(index: Int, agent: AgentId) {
+        when (agent) {
+            AgentId.DESIGN -> runDesignOnSlide(index)
+            AgentId.TYPOGRAPHY -> runTypographyOnSlide(index)
+            else -> Unit
+        }
+    }
+
+    /** Tasarım ajanını yalnızca seçili slaytta çalıştırır; düzen, vurgu ve tema çeşidi güncellenir. */
+    private fun runDesignOnSlide(index: Int) {
+        val s = _state.value
+        if (s.running || s.regeneratingIndex != null || s.exporting || _chat.value.running || s.download != null) return
+        val slides = s.slides
+        val old = slides.getOrNull(index) ?: return
+        if (!agentOn(AgentId.DESIGN)) {
+            _state.update { it.copy(agentResult = app.getString(R.string.agent_off_note, app.getString(R.string.agent_design))) }
+            return
+        }
+        val uriStr = s.modelUri
+        if (uriStr == null) {
+            _state.update { it.copy(agentResult = app.getString(R.string.agent_need_model, app.getString(R.string.agent_design))) }
+            return
+        }
+        val topic = s.presentationTitle ?: old.title
+        val threads = threads()
+        val step = begin(app.getString(R.string.activity_agent_design_single, index + 1), ActivityKind.SLIDE)
+        _state.update {
+            it.copy(
+                regeneratingIndex = index,
+                aiBusyLabel = app.getString(R.string.ai_busy_design),
+                agentResult = null,
+                liveOutput = "",
+                errorDetail = null,
+            )
+        }
+        cancelRequested = false
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (!ensureModelLoaded(uriStr, threads)) {
+                    end(step, app.getString(R.string.activity_model_failed), ActivityStatus.WARN)
+                    _state.update {
+                        it.copy(
+                            regeneratingIndex = null,
+                            aiBusyLabel = null,
+                            agentResult = app.getString(R.string.agent_need_model, app.getString(R.string.agent_design)),
+                        )
+                    }
+                    return@launch
+                }
+                val usage = Usage()
+                val start = SystemClock.elapsedRealtime()
+                val tokensBefore = usage.genTokens
+                val fallbacksBefore = usage.fallbacks
+                val lang = AgentPrompts.outputLanguage(lastNotes.ifBlank { s.input })
+                val pass = generateWithRetry<DesignPass?>(
+                    system = AgentPrompts.designSystem(lang),
+                    user = DesignAgent.userPromptOne(topic, old, index, slides.size),
+                    schema = SlideSchemas.DESIGN,
+                    maxTokens = 140,
+                    usage = usage,
+                    fallback = { null },
+                    parse = { DesignAgent.parse(it, 1)?.let(::DesignPass) },
+                )
+                val choice = pass?.choices?.firstOrNull()
+                val ok = choice != null && usage.fallbacks == fallbacksBefore && !cancelRequested
+                recordAgent(
+                    AgentId.DESIGN,
+                    SystemClock.elapsedRealtime() - start,
+                    usage.genTokens - tokensBefore,
+                    ok = ok,
+                )
+                val current = _state.value.slides
+                when {
+                    cancelRequested ->
+                        end(step, app.getString(R.string.activity_agent_design_cancelled, index + 1), ActivityStatus.NOTE)
+                    choice == null -> {
+                        end(step, app.getString(R.string.agent_design_failed, index + 1), ActivityStatus.WARN)
+                        _state.update { it.copy(agentResult = app.getString(R.string.agent_design_failed, index + 1)) }
+                    }
+                    index !in current.indices ->
+                        end(step, app.getString(R.string.activity_slide_regen_failed, index + 1), ActivityStatus.WARN)
+                    else -> {
+                        val updated = DesignAgent.apply(current[index], choice)
+                        setSlides(current.toMutableList().also { it[index] = updated })
+                        val layout = app.getString(layoutLabelRes(updated.layout))
+                        val emphasis = app.getString(emphasisLabelRes(updated.emphasis))
+                        val variant = app.getString(variantLabelRes(updated.variant))
+                        val msg = app.getString(R.string.agent_design_result, index + 1, layout, emphasis, variant)
+                        _state.update { it.copy(agentResult = msg) }
+                        end(step, app.getString(R.string.activity_agent_design_single_done, index + 1, layout, emphasis, variant))
+                    }
+                }
+                _state.update { it.copy(regeneratingIndex = null, aiBusyLabel = null, liveOutput = "") }
+            } catch (t: Throwable) {
+                end(step, app.getString(R.string.activity_error, t.message ?: t.javaClass.simpleName), ActivityStatus.WARN)
+                _state.update {
+                    it.copy(
+                        regeneratingIndex = null,
+                        aiBusyLabel = null,
+                        liveOutput = "",
+                        agentResult = app.getString(R.string.agent_design_failed, index + 1),
+                        errorDetail = t.message ?: t.javaClass.simpleName,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Tipografi ajanını yalnızca seçili slaytta çalıştırır: kural tabanlı yerleştirme sonucunu gösterir. */
+    private fun runTypographyOnSlide(index: Int) {
+        val s = _state.value
+        if (s.running || s.regeneratingIndex != null || s.exporting || _chat.value.running || s.download != null) return
+        val slides = s.slides
+        val old = slides.getOrNull(index) ?: return
+        if (!agentOn(AgentId.TYPOGRAPHY)) {
+            _state.update { it.copy(agentResult = app.getString(R.string.agent_off_note, app.getString(R.string.agent_typography))) }
+            return
+        }
+        val step = begin(app.getString(R.string.activity_agent_typography_single, index + 1), ActivityKind.SLIDE)
+        var layoutMs = 0L
+        val own = TypographyAgent.layout(listOf(old)) { ms -> layoutMs = ms }
+        recordAgent(AgentId.TYPOGRAPHY, layoutMs, 0, ok = true)
+        val blocks = own.firstOrNull()?.blocks.orEmpty()
+        val titleSize = blocks.firstOrNull()?.fontSize?.toInt() ?: 0
+        val highlightSize = if (blocks.size >= 2) blocks[blocks.size - 2].fontSize.toInt() else 0
+        val bodySizes = if (blocks.size > 3) {
+            blocks.subList(1, blocks.size - 2).map { it.fontSize.toInt() }.distinct()
+        } else emptyList()
+        val bodyText = if (bodySizes.isEmpty()) "—" else bodySizes.joinToString("/") { "$it pt" }
+        var msg = app.getString(R.string.agent_typography_result, index + 1, titleSize, bodyText, highlightSize, own.size)
+        if (own.size > 1) msg += " " + app.getString(R.string.agent_typography_split, index + 1, own.size)
+        // Diğer slaytların verisi değişmeden sayfalar tazelenir.
+        setSlides(slides)
+        _state.update { it.copy(agentResult = msg) }
+        end(
+            step,
+            app.getString(R.string.activity_agent_typography_single_done, index + 1, own.size),
+            if (own.size > 1) ActivityStatus.WARN else ActivityStatus.DONE,
+        )
+    }
+
     /** Slaytları numaralandırır ve önizleme sayfalarını yeniden hesaplar. */
     private fun setSlides(slides: List<Slide>) {
         val renumbered = slides.mapIndexed { i, s -> s.copy(number = i + 1) }
@@ -1541,9 +1689,29 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 slides = renumbered,
                 pages = SlideLayouter.layout(renumbered),
                 exportMessage = null,
+                agentResult = null,
                 resume = updated,
             )
         }
+    }
+
+    private fun layoutLabelRes(layout: SlideLayout): Int = when (layout) {
+        SlideLayout.BASLIK -> R.string.layout_baslik
+        SlideLayout.IKI_SUTUN -> R.string.layout_iki_sutun
+        SlideLayout.MADDE_LISTESI -> R.string.layout_madde_listesi
+        SlideLayout.OZET -> R.string.layout_ozet
+    }
+
+    private fun emphasisLabelRes(emphasis: Emphasis): Int = when (emphasis) {
+        Emphasis.NONE -> R.string.emphasis_none
+        Emphasis.TITLE -> R.string.emphasis_title
+        Emphasis.HIGHLIGHT -> R.string.emphasis_highlight
+    }
+
+    private fun variantLabelRes(variant: ThemeVariant): Int = when (variant) {
+        ThemeVariant.DEFAULT -> R.string.variant_default
+        ThemeVariant.ACCENT -> R.string.variant_accent
+        ThemeVariant.MINIMAL -> R.string.variant_minimal
     }
 
     // ---- Dışa aktarma ----
@@ -1740,6 +1908,7 @@ private fun PresentationUiState.clearedRun(): PresentationUiState = copy(
     regeneratingIndex = null,
     editorOpen = false,
     aiBusyLabel = null,
+    agentResult = null,
     resume = null,
     activity = emptyList(),
     metrics = Metrics(),

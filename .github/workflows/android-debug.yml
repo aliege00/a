@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -30,9 +30,12 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null
+
       - name: Install Android SDK packages
         run: |
-          sdkmanager --install \
+          yes | sdkmanager --install \
             "platforms;android-36" \
             "build-tools;35.0.0" \
             "ndk;27.0.12077973" \
@@ -52,3 +55,14 @@ jobs:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: debug-build-${{ github.run_number }}
+          name: Debug APK - Build ${{ github.run_number }}
+          body: |
+            Otomatik derleme: ${{ github.sha }}
+            Tetikleyen: ${{ github.actor }}
+          files: app/build/outputs/apk/debug/app-debug.apk
+          make_latest: true
