@@ -1,5 +1,7 @@
 package com.slayt.uretici
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -51,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -479,6 +482,57 @@ fun SlidePreviewView(slide: FittedSlide, modifier: Modifier = Modifier) {
             Color.White.copy(alpha = 0.08f),
         )
     )
+    val density = LocalDensity.current
+    // Animasyon ajanı açıksa geçiş ve öğe animasyonları önizlemede oynatılır.
+    val motionKey = listOf(slide.number, slide.title, slide.transition, slide.animations)
+    val hasMotion = slide.transition != SlideTransition.NONE || slide.animations.isNotEmpty()
+    val totalMs = remember(motionKey) {
+        minOf(
+            AnimationAgent.MAX_SLIDE_MS.toFloat(),
+            maxOf(
+                if (slide.transition != SlideTransition.NONE) TRANSITION_MS else 0f,
+                (slide.animations.maxOfOrNull { it.delayMs + it.durationMs } ?: 0).toFloat(),
+            ),
+        ).coerceAtLeast(1f)
+    }
+    val progress = remember(motionKey) { Animatable(0f) }
+    LaunchedEffect(motionKey) {
+        if (!hasMotion) {
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(totalMs.toInt(), easing = LinearEasing))
+    }
+    val elapsed = if (hasMotion) progress.value * totalMs else totalMs
+    val transT = if (slide.transition == SlideTransition.NONE) 1f else easeOutCubic((elapsed / TRANSITION_MS).coerceIn(0f, 1f))
+    val transitionAlpha = when (slide.transition) {
+        SlideTransition.FADE, SlideTransition.PUSH, SlideTransition.WIPE, SlideTransition.ZOOM_SUBTLE -> transT
+        SlideTransition.NONE -> 1f
+    }
+    val transitionDx = when (slide.transition) {
+        SlideTransition.PUSH -> (1f - transT) * with(density) { 64.dp.toPx() }
+        SlideTransition.WIPE -> (1f - transT) * with(density) { 24.dp.toPx() }
+        else -> 0f
+    }
+    val transitionScale = if (slide.transition == SlideTransition.ZOOM_SUBTLE) 0.92f + 0.08f * transT else 1f
+    val blockStates = if (!hasMotion) null else slide.blocks.mapIndexed { i, _ ->
+        val target = AnimationAgent.targetOf(slide, i)
+        val anim = if (target == null) null else slide.animations.firstOrNull { it.target == target }
+        if (anim == null) {
+            BlockAnimState()
+        } else {
+            val local = if (anim.durationMs <= 0) 1f else ((elapsed - anim.delayMs) / anim.durationMs).coerceIn(0f, 1f)
+            val e = easeOutCubic(local)
+            when (anim.preset) {
+                AnimationPreset.APPEAR -> BlockAnimState(alpha = if (local > 0f) 1f else 0f)
+                AnimationPreset.FADE_IN -> BlockAnimState(alpha = e)
+                AnimationPreset.SLIDE_IN_LEFT -> BlockAnimState(alpha = e, dx = (1f - e) * -80f)
+                AnimationPreset.SLIDE_IN_UP -> BlockAnimState(alpha = e, dy = (1f - e) * 48f)
+                AnimationPreset.SCALE_IN -> BlockAnimState(alpha = e, scale = 0.82f + 0.18f * e)
+            }
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -487,11 +541,29 @@ fun SlidePreviewView(slide: FittedSlide, modifier: Modifier = Modifier) {
             .clip(shape)
             .border(1.dp, borderBrush, shape),
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val scale = size.width / SlideStyle.WIDTH
-            SlideDraw.draw(drawContext.canvas.nativeCanvas, slide, scale)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = transitionAlpha
+                    translationX = transitionDx
+                    scaleX = transitionScale
+                    scaleY = transitionScale
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val scale = size.width / SlideStyle.WIDTH
+                SlideDraw.draw(drawContext.canvas.nativeCanvas, slide, scale, blockStates)
+            }
         }
     }
+}
+
+private const val TRANSITION_MS = 450f
+
+private fun easeOutCubic(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    return 1f - (1f - x) * (1f - x) * (1f - x)
 }
 
 @Composable

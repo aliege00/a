@@ -11,6 +11,14 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 
+/** Önizlemede bir metin bloğunun anlık animasyon durumu (tasarım birimleri). */
+data class BlockAnimState(
+    val alpha: Float = 1f,
+    val dx: Float = 0f,
+    val dy: Float = 0f,
+    val scale: Float = 1f,
+)
+
 /** Önizleme ve PDF için ortak çizim. Tasarım birimlerini [scale] ile ölçekler. */
 object SlideDraw {
 
@@ -30,7 +38,7 @@ object SlideDraw {
         return (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
     }
 
-    fun draw(canvas: Canvas, slide: FittedSlide, scale: Float) {
+    fun draw(canvas: Canvas, slide: FittedSlide, scale: Float, blockStates: List<BlockAnimState>? = null) {
         val w = SlideStyle.WIDTH * scale
         val h = SlideStyle.HEIGHT * scale
         val accent = slide.accent
@@ -182,8 +190,11 @@ object SlideDraw {
         }
 
         val paint = Paint().apply { isAntiAlias = true }
-        for (b in slide.blocks) {
+        slide.blocks.forEachIndexed { index, b ->
+            val state = blockStates?.getOrNull(index) ?: BlockAnimState()
+            if (state.alpha <= 0.001f) return@forEachIndexed
             paint.color = b.color
+            paint.alpha = (state.alpha.coerceIn(0f, 1f) * 255).toInt()
             paint.textSize = b.fontSize * scale
             paint.typeface = SlaytFont.current.typeface(b.bold)
             paint.textAlign = when (b.align) {
@@ -191,16 +202,24 @@ object SlideDraw {
                 TextBlock.RIGHT -> Paint.Align.RIGHT
                 else -> Paint.Align.LEFT
             }
-            val x = when (b.align) {
+            val x = (when (b.align) {
                 TextBlock.CENTER -> (b.x + b.w / 2f) * scale
                 TextBlock.RIGHT -> (b.x + b.w) * scale
                 else -> b.x * scale
-            }
+            }) + state.dx * scale
             val lineHeight = b.fontSize * 1.25f
+            val scaled = state.scale != 1f
+            if (scaled) {
+                val cx = (b.x + b.w / 2f + state.dx) * scale
+                val cy = (b.y + b.h / 2f + state.dy) * scale
+                canvas.save()
+                canvas.scale(state.scale, state.scale, cx, cy)
+            }
             b.lines.forEachIndexed { i, line ->
-                val baseline = (b.y + b.fontSize + i * lineHeight) * scale
+                val baseline = (b.y + b.fontSize + i * lineHeight + state.dy) * scale
                 canvas.drawText(line, x, baseline, paint)
             }
+            if (scaled) canvas.restore()
         }
     }
 

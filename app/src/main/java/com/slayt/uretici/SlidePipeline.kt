@@ -95,6 +95,45 @@ object SlideSchemas {
   "additionalProperties": false
 }
 """
+
+    /** Animasyon ajanı: her slayt için geçiş ve öğe animasyonları. */
+    const val ANIMATION = """
+{
+  "type": "object",
+  "properties": {
+    "slides": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "object",
+        "properties": {
+          "transition": { "type": "string", "enum": ["none", "fade", "push", "wipe", "zoom_subtle"] },
+          "animations": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "properties": {
+                "target": { "type": "string", "enum": ["title", "body", "highlight", "image"] },
+                "preset": { "type": "string", "enum": ["appear", "fade_in", "slide_in_left", "slide_in_up", "scale_in"] },
+                "delay_ms": { "type": "integer" },
+                "duration_ms": { "type": "integer" }
+              },
+              "required": ["target", "preset"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["transition", "animations"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["slides"],
+  "additionalProperties": false
+}
+"""
 }
 
 data class ResearchPlan(val plan: List<String>, val queries: List<String>)

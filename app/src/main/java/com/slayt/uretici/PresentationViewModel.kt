@@ -542,6 +542,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         if (cancelRequested) return produced
         var writerOffNoted = false
         val designOn = agentOn(AgentId.DESIGN)
+        val animationOn = agentOn(AgentId.ANIMATION)
         _state.update {
             it.copy(
                 phase = Phase.GENERATING_SLIDES,
@@ -580,8 +581,9 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 ok = writerOn && usage.fallbacks == fallbacksBefore,
             )
             val withImage = if (rawSlide.image == null) rawSlide.copy(image = images.getOrNull(index)) else rawSlide
-            // Tasarım ajanı açıksa önce kural önerisi uygulanır; model onayı slaytlar bitince tek çağrıyla alınır.
-            val slide = if (designOn) DesignAgent.applyRule(withImage, index, total) else withImage
+            // Tasarım ve animasyon ajanları açıksa önce kural önerisi uygulanır; model onayı slaytlar bitince alınır.
+            var slide = if (designOn) DesignAgent.applyRule(withImage, index, total) else withImage
+            if (animationOn) slide = AnimationAgent.applyRule(slide, index, total)
             if (cancelRequested) {
                 end(step, app.getString(R.string.activity_slide_stopped, index + 1), ActivityStatus.NOTE)
                 break
@@ -617,7 +619,10 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         }
         // Araştırma ajanı kaynak bulduysa kaynakça slaytı sona eklenir.
         if (!cancelRequested && sources.isNotEmpty() && produced.none { it.title == sourcesTitle(lang) }) {
-            val refsSlide = buildSourcesSlide(sources, lang, produced.size + 1)
+            var refsSlide = buildSourcesSlide(sources, lang, produced.size + 1)
+            if (animationOn) {
+                refsSlide = AnimationAgent.applyRule(refsSlide, produced.size, produced.size + 1)
+            }
             produced.add(refsSlide)
             val pages = TypographyAgent.layout(produced) { ms ->
                 recordAgent(AgentId.TYPOGRAPHY, ms, 0, ok = true)
@@ -637,6 +642,9 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         }
         if (designOn && !cancelRequested && produced.isNotEmpty()) {
             runDesignPass(outline, condensed, produced, usage, lang)
+        }
+        if (animationOn && !cancelRequested && produced.isNotEmpty()) {
+            runAnimationPass(outline, condensed, produced, usage, lang)
         }
         return produced
     }
@@ -691,6 +699,60 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             end(step, app.getString(R.string.activity_design_done, produced.size))
         } else {
             end(step, app.getString(R.string.activity_design_failed), ActivityStatus.WARN)
+        }
+    }
+
+    /**
+     * Animasyon ajanının model çağrısı: tüm slaytlar için geçiş ve öğe animasyonları ister.
+     * Sonuç geçersizse kural önerisi kalır. Yalnızca animasyon alanları değişir; metin ve düzen korunur.
+     */
+    private suspend fun runAnimationPass(
+        outline: Outline,
+        condensed: String,
+        produced: MutableList<Slide>,
+        usage: Usage,
+        lang: String,
+    ) {
+        val step = begin(app.getString(R.string.activity_animation), ActivityKind.SLIDE)
+        val start = SystemClock.elapsedRealtime()
+        val tokensBefore = usage.genTokens
+        val fallbacksBefore = usage.fallbacks
+        val pass = generateWithRetry<AnimationPass?>(
+            system = AgentPrompts.animationSystem(lang),
+            user = AnimationAgent.userPrompt(outline.title, produced),
+            schema = SlideSchemas.ANIMATION,
+            maxTokens = 320,
+            usage = usage,
+            fallback = { null },
+            parse = { AnimationAgent.parse(it, produced.size)?.let(::AnimationPass) },
+        )
+        val choices = pass?.choices
+        val ok = choices != null && usage.fallbacks == fallbacksBefore && !cancelRequested
+        recordAgent(
+            AgentId.ANIMATION,
+            SystemClock.elapsedRealtime() - start,
+            usage.genTokens - tokensBefore,
+            ok = ok,
+        )
+        if (choices != null && !cancelRequested) {
+            val updated = AnimationAgent.normalizeDeck(produced, choices)
+            updated.forEachIndexed { i, s -> produced[i] = s }
+            val pages = TypographyAgent.layout(produced) { ms ->
+                recordAgent(AgentId.TYPOGRAPHY, ms, 0, ok = true)
+            }
+            val checkpoint = Checkpoint(outline, condensed, produced.toList())
+            CheckpointStore.save(app.filesDir, checkpoint)
+            _state.update {
+                it.copy(
+                    slides = produced.toList(),
+                    pages = pages,
+                    resume = checkpoint,
+                    thermal = DeviceHealth.read(app),
+                )
+            }
+            end(step, app.getString(R.string.activity_animation_done, produced.size))
+        } else {
+            end(step, app.getString(R.string.activity_animation_failed), ActivityStatus.WARN)
         }
     }
 
@@ -1603,6 +1665,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         when (agent) {
             AgentId.DESIGN -> runDesignOnSlide(index)
             AgentId.TYPOGRAPHY -> runTypographyOnSlide(index)
+            AgentId.ANIMATION -> runAnimationOnSlide(index)
             else -> Unit
         }
     }
@@ -1741,6 +1804,105 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         )
     }
 
+    /** Animasyon ajanını yalnızca seçili slaytta çalıştırır; geçiş ve öğe animasyonları güncellenir. */
+    private fun runAnimationOnSlide(index: Int) {
+        val s = _state.value
+        if (s.running || s.regeneratingIndex != null || s.exporting || _chat.value.running || s.download != null) return
+        val slides = s.slides
+        val old = slides.getOrNull(index) ?: return
+        if (!agentOn(AgentId.ANIMATION)) {
+            _state.update { it.copy(agentResult = app.getString(R.string.agent_off_note, app.getString(R.string.agent_animation))) }
+            return
+        }
+        val uriStr = s.modelUri
+        if (uriStr == null) {
+            _state.update { it.copy(agentResult = app.getString(R.string.agent_need_model, app.getString(R.string.agent_animation))) }
+            return
+        }
+        val topic = s.presentationTitle ?: old.title
+        val threads = threads()
+        val step = begin(app.getString(R.string.activity_agent_animation_single, index + 1), ActivityKind.SLIDE)
+        _state.update {
+            it.copy(
+                regeneratingIndex = index,
+                aiBusyLabel = app.getString(R.string.ai_busy_animation),
+                agentResult = null,
+                liveOutput = "",
+                errorDetail = null,
+            )
+        }
+        cancelRequested = false
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (!ensureModelLoaded(uriStr, threads)) {
+                    end(step, app.getString(R.string.activity_model_failed), ActivityStatus.WARN)
+                    _state.update {
+                        it.copy(
+                            regeneratingIndex = null,
+                            aiBusyLabel = null,
+                            agentResult = app.getString(R.string.agent_need_model, app.getString(R.string.agent_animation)),
+                        )
+                    }
+                    return@launch
+                }
+                val usage = Usage()
+                val start = SystemClock.elapsedRealtime()
+                val tokensBefore = usage.genTokens
+                val fallbacksBefore = usage.fallbacks
+                val lang = AgentPrompts.outputLanguage(lastNotes.ifBlank { s.input })
+                val pass = generateWithRetry<AnimationPass?>(
+                    system = AgentPrompts.animationSystem(lang),
+                    user = AnimationAgent.userPromptOne(topic, old, index, slides.size),
+                    schema = SlideSchemas.ANIMATION,
+                    maxTokens = 140,
+                    usage = usage,
+                    fallback = { null },
+                    parse = { AnimationAgent.parse(it, 1)?.let(::AnimationPass) },
+                )
+                val choice = pass?.choices?.firstOrNull()
+                val ok = choice != null && usage.fallbacks == fallbacksBefore && !cancelRequested
+                recordAgent(
+                    AgentId.ANIMATION,
+                    SystemClock.elapsedRealtime() - start,
+                    usage.genTokens - tokensBefore,
+                    ok = ok,
+                )
+                val current = _state.value.slides
+                when {
+                    cancelRequested ->
+                        end(step, app.getString(R.string.activity_agent_animation_cancelled, index + 1), ActivityStatus.NOTE)
+                    choice == null -> {
+                        end(step, app.getString(R.string.agent_animation_failed, index + 1), ActivityStatus.WARN)
+                        _state.update { it.copy(agentResult = app.getString(R.string.agent_animation_failed, index + 1)) }
+                    }
+                    index !in current.indices ->
+                        end(step, app.getString(R.string.activity_slide_regen_failed, index + 1), ActivityStatus.WARN)
+                    else -> {
+                        val updated = AnimationAgent.apply(current[index], choice, index, current.size)
+                        setSlides(current.toMutableList().also { it[index] = updated })
+                        val transition = app.getString(transitionLabelRes(updated.transition))
+                        val msg = app.getString(R.string.agent_animation_result, index + 1, transition, updated.animations.size)
+                        _state.update { it.copy(agentResult = msg) }
+                        end(step, app.getString(R.string.activity_agent_animation_single_done, index + 1, transition, updated.animations.size))
+                    }
+                }
+                _state.update { it.copy(regeneratingIndex = null, aiBusyLabel = null, liveOutput = "") }
+            } catch (t: Throwable) {
+                end(step, app.getString(R.string.activity_error, t.message ?: t.javaClass.simpleName), ActivityStatus.WARN)
+                _state.update {
+                    it.copy(
+                        regeneratingIndex = null,
+                        aiBusyLabel = null,
+                        liveOutput = "",
+                        agentResult = app.getString(R.string.agent_animation_failed, index + 1),
+                        errorDetail = t.message ?: t.javaClass.simpleName,
+                    )
+                }
+            }
+        }
+    }
+
     /** Slaytları numaralandırır ve önizleme sayfalarını yeniden hesaplar. */
     private fun setSlides(slides: List<Slide>) {
         val renumbered = slides.mapIndexed { i, s -> s.copy(number = i + 1) }
@@ -1774,6 +1936,14 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         ThemeVariant.DEFAULT -> R.string.variant_default
         ThemeVariant.ACCENT -> R.string.variant_accent
         ThemeVariant.MINIMAL -> R.string.variant_minimal
+    }
+
+    private fun transitionLabelRes(transition: SlideTransition): Int = when (transition) {
+        SlideTransition.NONE -> R.string.transition_none
+        SlideTransition.FADE -> R.string.transition_fade
+        SlideTransition.PUSH -> R.string.transition_push
+        SlideTransition.WIPE -> R.string.transition_wipe
+        SlideTransition.ZOOM_SUBTLE -> R.string.transition_zoom
     }
 
     // ---- Dışa aktarma ----

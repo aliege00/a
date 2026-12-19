@@ -211,9 +211,12 @@ object PptxExporter {
         if (page.highlightBox) {
             shapes.append(roundRectShape(id++, 52f, 584f, 1176f, 96f, accent, alphaPercent = 19, radius = 22000))
         }
+        var pictureId: Int? = null
         if (hasImage) {
+            pictureId = id
             shapes.append(pictureShape(id++, SlideStyle.IMG_X, SlideStyle.IMG_Y, SlideStyle.IMG_W, SlideStyle.IMG_H))
         }
+        val blockIds = mutableListOf<Int>()
         for (b in page.blocks) {
             val sz = (b.fontSize * 0.75f * 100).toInt() // tasarım px -> punto (96 dpi -> 72 pt)
             val algn = when (b.align) {
@@ -229,6 +232,7 @@ object PptxExporter {
                     "<a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill><a:latin typeface=\"$font\"/>" +
                     "</a:rPr><a:t>${escape(line)}</a:t></a:r></a:p>"
             }
+            blockIds.add(id)
             shapes.append(
                 "<p:sp><p:nvSpPr><p:cNvPr id=\"$id\" name=\"Text $id\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>" +
                     "<p:spPr><a:xfrm><a:off x=\"${(b.x * EMU).toLong()}\" y=\"${(b.y * EMU).toLong()}\"/>" +
@@ -239,10 +243,86 @@ object PptxExporter {
             )
             id++
         }
+        val targetIds = mapOf(
+            AnimationTarget.TITLE to blockIds.getOrNull(0),
+            AnimationTarget.BODY to blockIds.getOrNull(1),
+            AnimationTarget.HIGHLIGHT to blockIds.getOrNull(blockIds.size - 2),
+            AnimationTarget.IMAGE to pictureId,
+        )
         return "$XML_HEAD<p:sld xmlns:a=\"$NS_A\" xmlns:r=\"$NS_R\" xmlns:p=\"$NS_P\">" +
             "<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>" +
             spTree(shapes.toString()) +
-            "</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
+            "</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>" +
+            transitionXml(page) +
+            timingXml(page, targetIds) +
+            "</p:sld>"
+    }
+
+    /** Slayt geçişi (p:transition); yoksa boş döner. PDF bu bilgiyi kullanmaz. */
+    private fun transitionXml(page: FittedSlide): String = when (page.transition) {
+        SlideTransition.NONE -> ""
+        SlideTransition.FADE -> "<p:transition spd=\"med\"><p:fade/></p:transition>"
+        SlideTransition.PUSH -> "<p:transition spd=\"med\"><p:push dir=\"l\"/></p:transition>"
+        SlideTransition.WIPE -> "<p:transition spd=\"med\"><p:wipe dir=\"l\"/></p:transition>"
+        SlideTransition.ZOOM_SUBTLE -> "<p:transition spd=\"med\"><p:zoom dir=\"in\"/></p:transition>"
+    }
+
+    /** Öğe animasyonları (p:timing): hedef şekil kimliğine göre giriş efektleri. */
+    private fun timingXml(page: FittedSlide, targetIds: Map<AnimationTarget, Int?>): String {
+        val items = page.animations.mapNotNull { a -> targetIds[a.target]?.let { a to it } }
+        if (items.isEmpty()) return ""
+        var nextId = 3
+        val effects = StringBuilder()
+        for ((a, spid) in items) {
+            val presetId = when (a.preset) {
+                AnimationPreset.APPEAR -> 1
+                AnimationPreset.FADE_IN -> 10
+                AnimationPreset.SLIDE_IN_LEFT, AnimationPreset.SLIDE_IN_UP -> 2
+                AnimationPreset.SCALE_IN -> 23
+            }
+            val subtype = when (a.preset) {
+                AnimationPreset.SLIDE_IN_LEFT -> 8
+                AnimationPreset.SLIDE_IN_UP -> 4
+                else -> 0
+            }
+            val idPar = nextId++
+            val idSet = nextId++
+            val idMain = nextId++
+            effects.append("<p:par><p:cTn id=\"$idPar\" presetID=\"$presetId\" presetClass=\"entr\" presetSubtype=\"$subtype\" fill=\"hold\" nodeType=\"withEffect\">")
+            effects.append("<p:stCondLst><p:cond delay=\"${a.delayMs}\u0022/></p:stCondLst><p:childTnLst>")
+            effects.append("<p:set><p:cBhvr><p:cTn id=\"$idSet\" dur=\"1\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\u0022/></p:stCondLst></p:cTn>")
+            effects.append("<p:tgtEl><p:spTgt spid=\"$spid\"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>")
+            effects.append("<p:to><p:strVal val=\"visible\"/></p:to></p:set>")
+            val dur = a.durationMs.coerceAtLeast(1)
+            when (a.preset) {
+                AnimationPreset.APPEAR -> {}
+                AnimationPreset.FADE_IN ->
+                    effects.append("<p:animEffect transition=\"in\" filter=\"fade\"><p:cBhvr><p:cTn id=\"$idMain\" dur=\"$dur\"><p:stCondLst><p:cond delay=\"0\u0022/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid=\"$spid\"/></p:tgtEl></p:cBhvr></p:animEffect>")
+                AnimationPreset.SLIDE_IN_LEFT, AnimationPreset.SLIDE_IN_UP -> {
+                    val attr = if (a.preset == AnimationPreset.SLIDE_IN_LEFT) "ppt_x" else "ppt_y"
+                    val from = if (a.preset == AnimationPreset.SLIDE_IN_LEFT) "#ppt_x-0.15" else "#ppt_y+0.15"
+                    effects.append("<p:anim calcmode=\"lin\" valueType=\"num\"><p:cBhvr additive=\"base\"><p:cTn id=\"$idMain\" dur=\"$dur\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\u0022/></p:stCondLst></p:cTn>")
+                    effects.append("<p:tgtEl><p:spTgt spid=\"$spid\"/></p:tgtEl><p:attrNameLst><p:attrName>$attr</p:attrName></p:attrNameLst></p:cBhvr>")
+                    effects.append("<p:tavLst><p:tav tm=\"0\"><p:val><p:strVal val=\"$from\"/></p:val></p:tav>")
+                    effects.append("<p:tav tm=\"100000\"><p:val><p:strVal val=\"#$attr\"/></p:val></p:tav></p:tavLst></p:anim>")
+                }
+                AnimationPreset.SCALE_IN ->
+                    effects.append("<p:animScale><p:cBhvr><p:cTn id=\"$idMain\" dur=\"$dur\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\u0022/></p:stCondLst></p:cTn><p:tgtEl><p:spTgt spid=\"$spid\"/></p:tgtEl></p:cBhvr><p:from x=\"80000\" y=\"80000\"/><p:to x=\"100000\" y=\"100000\"/></p:animScale>")
+            }
+            effects.append("</p:childTnLst></p:cTn></p:par>")
+        }
+        val idOuter = nextId++
+        val idInner = nextId
+        return "<p:timing><p:tnLst><p:par><p:cTn id=\"1\" dur=\"indefinite\" restart=\"never\" nodeType=\"tmRoot\"><p:childTnLst>" +
+            "<p:seq concurrent=\"1\" nextAc=\"seek\"><p:cTn id=\"2\" dur=\"indefinite\" nodeType=\"mainSeq\"><p:childTnLst>" +
+            "<p:par><p:cTn id=\"$idOuter\" fill=\"hold\"><p:stCondLst><p:cond delay=\"indefinite\"/></p:stCondLst><p:childTnLst>" +
+            "<p:par><p:cTn id=\"$idInner\" fill=\"hold\"><p:stCondLst><p:cond delay=\"0\"/></p:stCondLst><p:childTnLst>" +
+            effects.toString() +
+            "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>" +
+            "</p:childTnLst></p:cTn>" +
+            "<p:prevCondLst><p:cond evt=\"onPrev\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>" +
+            "<p:nextCondLst><p:cond evt=\"onNext\" delay=\"0\"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>" +
+            "</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"
     }
 
     private fun fillXml(color: String, alphaPercent: Int): String =

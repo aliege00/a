@@ -59,6 +59,10 @@ data class FittedSlide(
     val highlightBox: Boolean = false,
     /** Tasarım ajanının seçtiği tema çeşidi; süslemeleri belirler. */
     val variant: ThemeVariant = ThemeVariant.DEFAULT,
+    /** Animasyon ajanının seçtiği slayt geçişi. */
+    val transition: SlideTransition = SlideTransition.NONE,
+    /** Animasyon ajanının seçtiği öğe animasyonları. */
+    val animations: List<ElementAnimation> = emptyList(),
 )
 
 /**
@@ -172,6 +176,8 @@ object SlideLayouter {
             showBar = slide.variant != ThemeVariant.MINIMAL,
             highlightBox = slide.emphasis == Emphasis.HIGHLIGHT && slide.highlight.isNotBlank(),
             variant = slide.variant,
+            transition = slide.transition,
+            animations = slide.animations,
         )
     }
 

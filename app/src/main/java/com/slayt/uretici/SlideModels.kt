@@ -37,6 +37,55 @@ enum class ThemeVariant(val wire: String) {
     }
 }
 
+/** Animasyon ajanının seçtiği slayt geçişi. */
+enum class SlideTransition(val wire: String) {
+    NONE("none"),
+    FADE("fade"),
+    PUSH("push"),
+    WIPE("wipe"),
+    ZOOM_SUBTLE("zoom_subtle");
+
+    companion object {
+        fun fromWire(value: String?): SlideTransition =
+            entries.firstOrNull { it.wire == value } ?: NONE
+    }
+}
+
+/** Animasyon ajanının seçtiği öğe animasyonu çeşidi. */
+enum class AnimationPreset(val wire: String) {
+    APPEAR("appear"),
+    FADE_IN("fade_in"),
+    SLIDE_IN_LEFT("slide_in_left"),
+    SLIDE_IN_UP("slide_in_up"),
+    SCALE_IN("scale_in");
+
+    companion object {
+        fun fromWire(value: String?): AnimationPreset =
+            entries.firstOrNull { it.wire == value } ?: FADE_IN
+    }
+}
+
+/** Öğe animasyonunun hedefi. */
+enum class AnimationTarget(val wire: String) {
+    TITLE("title"),
+    BODY("body"),
+    HIGHLIGHT("highlight"),
+    IMAGE("image");
+
+    companion object {
+        fun fromWire(value: String?): AnimationTarget? =
+            entries.firstOrNull { it.wire == value }
+    }
+}
+
+/** Tek bir öğe animasyonu: hedef, çeşit, gecikme ve süre (ms). */
+data class ElementAnimation(
+    val target: AnimationTarget,
+    val preset: AnimationPreset,
+    val delayMs: Int = 0,
+    val durationMs: Int = 400,
+)
+
 data class Slide(
     val number: Int,
     val title: String,
@@ -51,6 +100,10 @@ data class Slide(
     val emphasis: Emphasis = Emphasis.NONE,
     /** Tasarım ajanı: renk/çubuk çeşidi. */
     val variant: ThemeVariant = ThemeVariant.DEFAULT,
+    /** Animasyon ajanı: slayt geçişi. */
+    val transition: SlideTransition = SlideTransition.NONE,
+    /** Animasyon ajanı: öğe animasyonları. */
+    val animations: List<ElementAnimation> = emptyList(),
 )
 
 data class OutlineItem(val title: String, val layout: SlideLayout)

@@ -204,6 +204,11 @@ fun EditorScreen(vm: PresentationViewModel, modifier: Modifier = Modifier) {
                     onClick = { vm.runAgentOnSlide(slideIndex, AgentId.TYPOGRAPHY) },
                     enabled = !busy,
                 )
+                PillButton(
+                    text = stringResource(R.string.slide_agent_animation),
+                    onClick = { vm.runAgentOnSlide(slideIndex, AgentId.ANIMATION) },
+                    enabled = !busy && hasModel,
+                )
             }
             state.regeneratingIndex?.let {
                 VerticalGap(8)
