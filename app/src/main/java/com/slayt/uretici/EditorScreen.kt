@@ -2,6 +2,13 @@ package com.slayt.uretici
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -91,12 +98,25 @@ fun EditorScreen(vm: PresentationViewModel, modifier: Modifier = Modifier) {
             lineHeight = 17.sp,
         )
 
-        Text(
-            text = stringResource(R.string.preview_counter, page + 1, pages.size),
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-            fontSize = 13.sp,
-        )
-        SlidePreviewView(pages[page], Modifier.fillMaxWidth())
+        AnimatedContent(
+            targetState = page,
+            transitionSpec = {
+                (fadeIn(tween(260)) + scaleIn(tween(320), initialScale = 0.95f)) togetherWith
+                    (fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.98f))
+            },
+            label = "editorPage",
+        ) { p ->
+            Column {
+                Text(
+                    text = stringResource(R.string.preview_counter, p + 1, pages.size),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                VerticalGap(8)
+                SlidePreviewView(pages[p.coerceIn(0, pages.lastIndex)], Modifier.fillMaxWidth())
+            }
+        }
         if (pages.size > state.slides.size) {
             Text(
                 text = stringResource(R.string.overflow_info, state.slides.size, pages.size),

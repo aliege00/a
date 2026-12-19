@@ -2,6 +2,15 @@ package com.slayt.uretici
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,7 +27,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -267,13 +275,17 @@ private fun AgentsCard(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     )
-                    if (expanded == index) {
-                        VerticalGap(4)
+                    AnimatedVisibility(
+                        visible = expanded == index,
+                        enter = expandVertically(androidx.compose.animation.core.tween(220)) + fadeIn(androidx.compose.animation.core.tween(220)),
+                        exit = shrinkVertically(androidx.compose.animation.core.tween(220)) + fadeOut(androidx.compose.animation.core.tween(180)),
+                    ) {
                         Text(
                             text = report.text,
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f),
                             fontSize = 10.sp,
                             lineHeight = 15.sp,
+                            modifier = Modifier.padding(top = 6.dp),
                         )
                     }
                 }
@@ -429,19 +441,36 @@ private fun SwatchRow(label: String, palette: List<Long>, selected: Long, onSele
         ) {
             palette.forEach { value ->
                 val active = value == selected
+                val size by animateDpAsState(
+                    targetValue = if (active) 38.dp else 30.dp,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+                    label = "swatchSize",
+                )
+                val ring by animateColorAsState(
+                    targetValue = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.25f),
+                    label = "swatchRing",
+                )
                 Box(
                     modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(Color(value))
-                        .border(
-                            width = if (active) 2.5.dp else 1.dp,
-                            color = if (active) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.25f),
-                            shape = CircleShape,
-                        )
-                        .clickable { onSelect(value) },
-                )
+                        .size(40.dp)
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelect(value) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(size)
+                            .clip(CircleShape)
+                            .background(Color(value))
+                            .border(
+                                width = if (active) 2.5.dp else 1.dp,
+                                color = ring,
+                                shape = CircleShape,
+                            ),
+                    )
+                }
             }
         }
     }

@@ -3,10 +3,13 @@ package com.slayt.uretici
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 
 /** Önizleme ve PDF için ortak çizim. Tasarım birimlerini [scale] ile ölçekler. */
 object SlideDraw {
@@ -14,9 +17,109 @@ object SlideDraw {
     private var cachedPath: String? = null
     private var cachedBitmap: Bitmap? = null
 
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
+
+    private fun lighten(color: Int, amount: Float): Int {
+        val r = ((color shr 16) and 0xFF)
+        val g = ((color shr 8) and 0xFF)
+        val b = (color and 0xFF)
+        val nr = (r + (255 - r) * amount).toInt().coerceIn(0, 255)
+        val ng = (g + (255 - g) * amount).toInt().coerceIn(0, 255)
+        val nb = (b + (255 - b) * amount).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+    }
+
     fun draw(canvas: Canvas, slide: FittedSlide, scale: Float) {
-        val bg = Paint().apply { color = SlideStyle.BG }
-        canvas.drawRect(0f, 0f, SlideStyle.WIDTH * scale, SlideStyle.HEIGHT * scale, bg)
+        val w = SlideStyle.WIDTH * scale
+        val h = SlideStyle.HEIGHT * scale
+        val accent = slide.accent
+        val minimal = slide.variant == ThemeVariant.MINIMAL
+        val accentSlide = slide.variant == ThemeVariant.ACCENT
+
+        // Zemin: koyu taban + yumuşak renk ışımaları.
+        canvas.drawRect(0f, 0f, w, h, Paint().apply { color = SlideStyle.BG })
+
+        val glowPaint = Paint().apply {
+            isAntiAlias = true
+            shader = RadialGradient(
+                w * 0.88f, h * 0.02f, w * 0.82f,
+                intArrayOf(
+                    withAlpha(accent, if (minimal) 26 else if (accentSlide) 96 else 64),
+                    withAlpha(accent, if (minimal) 8 else 20),
+                    0,
+                ),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, glowPaint)
+
+        val glow2 = Paint().apply {
+            isAntiAlias = true
+            shader = RadialGradient(
+                w * 0.04f, h * 1.02f, w * 0.68f,
+                intArrayOf(withAlpha(SlideStyle.ACCENT_DARK, if (minimal) 40 else 120), 0),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, glow2)
+
+        // Çeşide göre yumuşak süslemeler.
+        if (!minimal) {
+            if (accentSlide) {
+                val wash = Paint().apply {
+                    isAntiAlias = true
+                            shader = LinearGradient(
+                        0f, 0f, 0f, 250f * scale,
+                        withAlpha(accent, 68), 0,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(0f, 0f, w, 250f * scale, wash)
+            }
+            val ring = Paint().apply {
+                isAntiAlias = true
+                style = Paint.Style.STROKE
+                strokeWidth = 3f * scale
+                color = withAlpha(accent, if (accentSlide) 90 else 55)
+            }
+            canvas.drawCircle(1184f * scale, 26f * scale, 230f * scale, ring)
+            val halo = Paint().apply {
+                isAntiAlias = true
+                color = withAlpha(accent, if (accentSlide) 34 else 22)
+            }
+            canvas.drawCircle(56f * scale, 716f * scale, 200f * scale, halo)
+            val dot = Paint().apply {
+                isAntiAlias = true
+                color = withAlpha(accent, if (accentSlide) 160 else 110)
+            }
+            canvas.drawCircle(1184f * scale, 26f * scale, 14f * scale, dot)
+
+            // Fotoğrafsız slaytlarda içerik arkasına yumuşak cam panel.
+            val image = slide.imagePath?.let(::loadBitmap)
+            if (image == null) {
+                val panel = Paint().apply {
+                    isAntiAlias = true
+                    color = withAlpha(SlideStyle.WHITE, if (accentSlide) 18 else 12)
+                }
+                canvas.drawRoundRect(
+                    52f * scale, 224f * scale, 1228f * scale, 588f * scale,
+                    32f * scale, 32f * scale, panel,
+                )
+                val panelStroke = Paint().apply {
+                    isAntiAlias = true
+                    style = Paint.Style.STROKE
+                    strokeWidth = 1.5f * scale
+                    color = withAlpha(SlideStyle.WHITE, 22)
+                }
+                canvas.drawRoundRect(
+                    52f * scale, 224f * scale, 1228f * scale, 588f * scale,
+                    32f * scale, 32f * scale, panelStroke,
+                )
+            }
+        }
 
         val image = slide.imagePath?.let(::loadBitmap)
         if (image != null) {
@@ -24,20 +127,31 @@ object SlideDraw {
         }
 
         if (slide.showBar) {
-            val bar = Paint().apply { color = slide.accent; isAntiAlias = true }
-            canvas.drawRect(
+            val bar = Paint().apply {
+                isAntiAlias = true
+                shader = LinearGradient(
+                    SlideStyle.BAR_X * scale, 0f,
+                    (SlideStyle.BAR_X + slide.barW) * scale, 0f,
+                    accent, lighten(accent, 0.45f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            val radius = (SlideStyle.BAR_H / 2f) * scale
+            canvas.drawRoundRect(
                 SlideStyle.BAR_X * scale,
                 SlideStyle.BAR_Y * scale,
                 (SlideStyle.BAR_X + slide.barW) * scale,
                 (SlideStyle.BAR_Y + SlideStyle.BAR_H) * scale,
+                radius,
+                radius,
                 bar,
             )
         }
 
         if (slide.highlightBox) {
             val box = Paint().apply {
-                color = slide.accent
-                alpha = 60
+                color = accent
+                alpha = 48
                 isAntiAlias = true
             }
             canvas.drawRoundRect(
@@ -45,9 +159,25 @@ object SlideDraw {
                 584f * scale,
                 1228f * scale,
                 680f * scale,
-                16f * scale,
-                16f * scale,
+                22f * scale,
+                22f * scale,
                 box,
+            )
+            val boxStroke = Paint().apply {
+                color = accent
+                alpha = 120
+                style = Paint.Style.STROKE
+                strokeWidth = 2f * scale
+                isAntiAlias = true
+            }
+            canvas.drawRoundRect(
+                52f * scale,
+                584f * scale,
+                1228f * scale,
+                680f * scale,
+                22f * scale,
+                22f * scale,
+                boxStroke,
             )
         }
 

@@ -1,84 +1,197 @@
 package com.slayt.uretici
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Basıldığında yumuşakça küçülen ölçek değeri. */
+@Composable
+fun rememberPressedScale(interactionSource: MutableInteractionSource, pressedScale: Float = 0.96f): Float {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "pressScale",
+    )
+    return scale
+}
+
 @Composable
 fun ScreenHeader(modifier: Modifier = Modifier) {
-    Column(modifier = modifier.padding(horizontal = 20.dp).padding(top = 18.dp, bottom = 2.dp)) {
-        Text(
-            text = stringResource(R.string.app_name),
-            color = MaterialTheme.colorScheme.onBackground,
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.4).sp,
+    val ambient = LocalAmbient.current
+    val primary = MaterialTheme.colorScheme.primary
+    val titleBrush = Brush.horizontalGradient(
+        listOf(
+            MaterialTheme.colorScheme.onBackground,
+            MaterialTheme.colorScheme.onBackground.copy(alpha = 0.9f),
+            primary,
         )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = stringResource(R.string.screen_subtitle),
-            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
-            fontSize = 13.sp,
-        )
+    )
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 18.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    brush = titleBrush,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp,
+                ),
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = stringResource(R.string.screen_subtitle),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+                fontSize = 13.sp,
+                letterSpacing = 0.1.sp,
+            )
+        }
+        Spacer(Modifier.size(12.dp))
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .shadow(12.dp, CircleShape, clip = false, ambientColor = primary.copy(alpha = 0.55f), spotColor = primary.copy(alpha = 0.35f))
+                .background(
+                    Brush.radialGradient(listOf(ambient.glowB, primary)),
+                    CircleShape,
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .background(Color.White.copy(alpha = 0.9f), RoundedCornerShape(4.dp)),
+            )
+        }
     }
 }
 
 @Composable
 fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
     val tabs = listOf(R.string.tab_presentation, R.string.tab_chat, R.string.tab_live, R.string.tab_settings)
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val shape = PillShape
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
             .padding(top = 12.dp, bottom = 4.dp)
-            .background(MaterialTheme.colorScheme.surface, PillShape)
-            .padding(4.dp),
+            .shadow(12.dp, shape, clip = false, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.3f))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surface,
+                        MaterialTheme.colorScheme.surfaceVariant,
+                    )
+                ),
+                shape,
+            )
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.14f),
+                        MaterialTheme.colorScheme.onBackground.copy(alpha = 0.05f),
+                    )
+                ),
+                shape,
+            )
+            .padding(5.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         tabs.forEachIndexed { index, label ->
             val active = selected == index
+            val bg by animateColorAsState(
+                targetValue = if (active) primary else Color.Transparent,
+                animationSpec = tween(260),
+                label = "tabBg",
+            )
+            val fg by animateColorAsState(
+                targetValue = if (active) onPrimary else onSurface.copy(alpha = 0.65f),
+                animationSpec = tween(260),
+                label = "tabFg",
+            )
+            val scale by animateFloatAsState(
+                targetValue = if (active) 1f else 0.95f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+                label = "tabScale",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(PillShape)
-                    .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent, PillShape)
-                    .clickable { onSelect(index) }
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(shape)
+                    .background(bg, shape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onSelect(index) }
                     .padding(vertical = 9.dp, horizontal = 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = stringResource(label),
-                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    color = fg,
                     fontSize = 13.sp,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                 )
@@ -89,15 +202,33 @@ fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
 
 @Composable
 fun SectionCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.07f)),
-        modifier = modifier.fillMaxWidth(),
+    val ambient = LocalAmbient.current
+    val shape = RoundedCornerShape(26.dp)
+    val primary = MaterialTheme.colorScheme.primary
+    val onBackground = MaterialTheme.colorScheme.onBackground
+    val borderBrush = Brush.linearGradient(
+        listOf(
+            onBackground.copy(alpha = if (ambient.light) 0.10f else 0.18f),
+            primary.copy(alpha = if (ambient.light) 0.22f else 0.30f),
+            onBackground.copy(alpha = 0.05f),
+        )
+    )
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 16.dp,
+                shape = shape,
+                clip = false,
+                ambientColor = primary.copy(alpha = if (ambient.light) 0.12f else 0.25f),
+                spotColor = Color.Black.copy(alpha = if (ambient.light) 0.08f else 0.40f),
+            )
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(ambient.cardTop, ambient.cardBottom)), shape)
+            .border(1.dp, borderBrush, shape)
+            .padding(18.dp),
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            content()
-        }
+        content()
     }
 }
 
@@ -109,19 +240,73 @@ fun PrimaryButton(
     modifier: Modifier = Modifier,
     active: Boolean = false,
 ) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = PillShape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary,
-            contentColor = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-        ),
-        modifier = modifier.height(54.dp),
+    val ambient = LocalAmbient.current
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val interaction = remember { MutableInteractionSource() }
+    val scale = rememberPressedScale(interaction, pressedScale = 0.975f)
+    val shape = PillShape
+    val glow by animateFloatAsState(
+        targetValue = if (enabled && !active) 1f else 0f,
+        animationSpec = tween(350),
+        label = "primaryGlow",
+    )
+    val brush: Brush = when {
+        enabled && !active -> Brush.horizontalGradient(ambient.accentGradient)
+        active -> Brush.horizontalGradient(
+            listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surface)
+        )
+        else -> Brush.horizontalGradient(
+            listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
+        )
+    }
+    val textColor = when {
+        active -> onSurface
+        enabled -> onPrimary
+        else -> onSurface.copy(alpha = 0.4f)
+    }
+    Box(
+        modifier = modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        },
     ) {
-        Text(text = text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp)
+        Button(
+            onClick = onClick,
+            enabled = enabled,
+            interactionSource = interaction,
+            shape = shape,
+            contentPadding = PaddingValues(0.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = Color.Transparent,
+                contentColor = onPrimary,
+                disabledContainerColor = Color.Transparent,
+                disabledContentColor = onSurface.copy(alpha = 0.4f),
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .shadow(
+                    elevation = (18f * glow).dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = primary.copy(alpha = 0.55f * glow),
+                    spotColor = primary.copy(alpha = 0.4f * glow),
+                )
+                .background(brush, shape)
+                .then(
+                    if (active) Modifier.border(1.dp, primary.copy(alpha = 0.45f), shape) else Modifier
+                ),
+        ) {
+            Text(
+                text = text,
+                color = textColor,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.2.sp,
+            )
+        }
     }
 }
 
@@ -139,21 +324,43 @@ fun PillButton(
     selected: Boolean = false,
     active: Boolean = false,
 ) {
+    val ambient = LocalAmbient.current
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val onBackground = MaterialTheme.colorScheme.onBackground
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val surface = MaterialTheme.colorScheme.surface
+    val interaction = remember { MutableInteractionSource() }
+    val scale = rememberPressedScale(interaction)
     val solid = filled || selected
-    val container = when {
-        selected -> MaterialTheme.colorScheme.primary
-        filled -> if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary
-        else -> Color.Transparent
-    }
-    val content = when {
-        selected || (filled && !active) -> MaterialTheme.colorScheme.onPrimary
-        filled && active -> MaterialTheme.colorScheme.onSurface
-        enabled -> MaterialTheme.colorScheme.onBackground
-        else -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f)
-    }
+    val container by animateColorAsState(
+        targetValue = when {
+            selected -> primary
+            filled -> if (active) surface else ambient.accentGradient.first()
+            else -> Color.Transparent
+        },
+        animationSpec = tween(240),
+        label = "pillContainer",
+    )
+    val content by animateColorAsState(
+        targetValue = when {
+            selected || (filled && !active) -> onPrimary
+            filled && active -> onSurface
+            enabled -> onBackground
+            else -> onBackground.copy(alpha = 0.4f)
+        },
+        animationSpec = tween(240),
+        label = "pillContent",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = onBackground.copy(alpha = if (enabled) 0.25f else 0.12f),
+        animationSpec = tween(240),
+        label = "pillBorder",
+    )
     OutlinedButton(
         onClick = onClick,
         enabled = enabled && !selected,
+        interactionSource = interaction,
         shape = PillShape,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = container,
@@ -161,8 +368,23 @@ fun PillButton(
             disabledContainerColor = container,
             disabledContentColor = content,
         ),
-        border = if (solid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = if (enabled) 0.25f else 0.12f)),
-        modifier = modifier,
+        border = if (solid) null else BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (solid && enabled) {
+                    Modifier.shadow(
+                        elevation = 10.dp,
+                        shape = PillShape,
+                        clip = false,
+                        ambientColor = primary.copy(alpha = 0.4f),
+                        spotColor = primary.copy(alpha = 0.3f),
+                    )
+                } else Modifier
+            ),
     ) {
         Text(text = text, fontSize = 14.sp, fontWeight = if (solid) FontWeight.SemiBold else FontWeight.Medium)
     }
@@ -171,13 +393,31 @@ fun PillButton(
 /** Küçük pill etiket (ör. "Önerilen", "Seçili"). */
 @Composable
 fun PillBadge(text: String, modifier: Modifier = Modifier, highlighted: Boolean = true) {
+    val ambient = LocalAmbient.current
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val onBackground = MaterialTheme.colorScheme.onBackground
     Text(
         text = text,
-        color = MaterialTheme.colorScheme.onBackground,
+        color = if (highlighted) onPrimary else onBackground,
         fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = modifier
-            .background(if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface, PillShape)
+            .then(
+                if (highlighted) {
+                    Modifier.shadow(8.dp, PillShape, clip = false, ambientColor = primary.copy(alpha = 0.45f), spotColor = primary.copy(alpha = 0.3f))
+                } else Modifier
+            )
+            .background(
+                if (highlighted) {
+                    Brush.horizontalGradient(ambient.accentGradient)
+                } else {
+                    Brush.horizontalGradient(
+                        listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surface)
+                    )
+                },
+                PillShape,
+            )
             .padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
@@ -199,16 +439,28 @@ fun MetricRow(label: String, value: String) {
 /** Ölçüm kartındaki iki sütunlu küçük hücre. */
 @Composable
 fun MetricTile(label: String, value: String, modifier: Modifier = Modifier, emphasized: Boolean = false) {
+    val ambient = LocalAmbient.current
+    val shape = RoundedCornerShape(16.dp)
+    val onBackground = MaterialTheme.colorScheme.onBackground
     Column(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.35f),
+                    )
+                ),
+                shape,
+            )
+            .border(1.dp, onBackground.copy(alpha = if (ambient.light) 0.08f else 0.07f), shape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(text = label, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f), fontSize = 11.sp, lineHeight = 14.sp)
+        Text(text = label, color = onBackground.copy(alpha = 0.55f), fontSize = 11.sp, lineHeight = 14.sp)
         Spacer(Modifier.height(3.dp))
         Text(
             text = value,
-            color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+            color = if (emphasized) MaterialTheme.colorScheme.primary else onBackground,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
             lineHeight = 18.sp,
@@ -218,34 +470,82 @@ fun MetricTile(label: String, value: String, modifier: Modifier = Modifier, emph
 
 @Composable
 fun SlidePreviewView(slide: FittedSlide, modifier: Modifier = Modifier) {
-    Canvas(
+    val primary = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(20.dp)
+    val borderBrush = Brush.linearGradient(
+        listOf(
+            Color.White.copy(alpha = 0.20f),
+            primary.copy(alpha = 0.35f),
+            Color.White.copy(alpha = 0.08f),
+        )
+    )
+    Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .aspectRatio(SlideStyle.WIDTH / SlideStyle.HEIGHT),
+            .fillMaxWidth()
+            .aspectRatio(SlideStyle.WIDTH / SlideStyle.HEIGHT)
+            .shadow(18.dp, shape, clip = false, ambientColor = primary.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.45f))
+            .clip(shape)
+            .border(1.dp, borderBrush, shape),
     ) {
-        val scale = size.width / SlideStyle.WIDTH
-        SlideDraw.draw(drawContext.canvas.nativeCanvas, slide, scale)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val scale = size.width / SlideStyle.WIDTH
+            SlideDraw.draw(drawContext.canvas.nativeCanvas, slide, scale)
+        }
     }
 }
 
 @Composable
 fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier) {
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val ambient = LocalAmbient.current
+    var shown by remember(message.text, message.fromUser) { mutableStateOf(false) }
+    LaunchedEffect(message.text, message.fromUser) { shown = true }
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(320), label = "bubbleAlpha")
+    val offset by animateFloatAsState(if (shown) 0f else 14f, tween(320), label = "bubbleOffset")
+    val shape = if (message.fromUser) {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp)
+    } else {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 20.dp)
+    }
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                this.alpha = alpha
+                translationY = offset
+            },
         horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start,
     ) {
         Text(
             text = message.text,
-            color = if (message.fromUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            color = if (message.fromUser) onPrimary else onSurface,
             fontSize = 14.sp,
-            lineHeight = 20.sp,
+            lineHeight = 21.sp,
             modifier = Modifier
                 .widthIn(max = 300.dp)
-                .background(
-                    if (message.fromUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                    RoundedCornerShape(18.dp),
+                .shadow(
+                    elevation = if (message.fromUser) 10.dp else 4.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = primary.copy(alpha = 0.35f),
+                    spotColor = Color.Black.copy(alpha = 0.25f),
                 )
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .background(
+                    if (message.fromUser) {
+                        Brush.linearGradient(ambient.accentGradient)
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                    },
+                    shape,
+                )
+                .then(
+                    if (message.fromUser) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f), shape)
+                )
+                .padding(horizontal = 15.dp, vertical = 11.dp),
         )
     }
 }
@@ -273,21 +573,40 @@ fun StatusLine(state: PresentationUiState) {
         Phase.ERROR -> { text = stringResource(R.string.error_prefix, state.errorDetail ?: ""); color = MaterialTheme.colorScheme.error }
         else -> return
     }
+    val pulse by rememberInfiniteTransition(label = "statusPulse").animateFloat(
+        initialValue = 0.65f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "statusPulseValue",
+    )
+    val fraction by animateFloatAsState(
+        targetValue = if (state.slideTotal > 0) (state.slideCurrent.toFloat() / state.slideTotal).coerceIn(0f, 1f) else 0f,
+        animationSpec = tween(450),
+        label = "statusFraction",
+    )
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(text = text, color = color, fontSize = 13.sp, lineHeight = 18.sp)
+        Text(
+            text = text,
+            color = if (active && state.phase != Phase.ERROR && state.phase != Phase.LOAD_FAILED) {
+                color.copy(alpha = color.alpha * (0.75f + 0.25f * pulse))
+            } else color,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+        )
         if (active) {
             Spacer(Modifier.height(8.dp))
             val determinate = state.phase == Phase.GENERATING_SLIDES && state.slideTotal > 0
             if (determinate) {
                 LinearProgressIndicator(
-                    progress = { (state.slideCurrent.toFloat() / state.slideTotal).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(PillShape),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
                 )
             } else {
                 LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(PillShape),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
                 )
@@ -298,7 +617,7 @@ fun StatusLine(state: PresentationUiState) {
 
 @Composable
 fun MetricLabel(text: String) {
-    Text(text = text, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    Text(text = text, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp)
 }
 
 @Composable

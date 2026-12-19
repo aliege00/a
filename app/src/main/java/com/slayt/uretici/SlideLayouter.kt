@@ -57,6 +57,8 @@ data class FittedSlide(
     val showBar: Boolean = true,
     /** Vurgu metninin arkasına kutu çizilsin mi. */
     val highlightBox: Boolean = false,
+    /** Tasarım ajanının seçtiği tema çeşidi; süslemeleri belirler. */
+    val variant: ThemeVariant = ThemeVariant.DEFAULT,
 )
 
 /**
@@ -169,6 +171,7 @@ object SlideLayouter {
             barW = if (slide.variant == ThemeVariant.ACCENT) 220f else SlideStyle.BAR_W,
             showBar = slide.variant != ThemeVariant.MINIMAL,
             highlightBox = slide.emphasis == Emphasis.HIGHLIGHT && slide.highlight.isNotBlank(),
+            variant = slide.variant,
         )
     }
 

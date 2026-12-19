@@ -13,8 +13,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.width
@@ -182,7 +186,7 @@ private fun InputField(state: PresentationUiState, vm: PresentationViewModel) {
         maxLines = 8,
         shape = RoundedCornerShape(20.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
             unfocusedContainerColor = MaterialTheme.colorScheme.surface,
             disabledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
             focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -230,17 +234,31 @@ private fun PreviewCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CardTitle(stringResource(R.string.preview_title))
-            Text(
-                text = stringResource(R.string.preview_counter, page + 1, pages.size),
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                fontSize = 13.sp,
-            )
+            AnimatedContent(
+                targetState = page,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    (fadeIn(tween(220)) + slideInVertically(tween(260)) { if (forward) it / 2 else -it / 2 }) togetherWith
+                        fadeOut(tween(140))
+                },
+                label = "counter",
+            ) { p ->
+                Text(
+                    text = stringResource(R.string.preview_counter, p + 1, pages.size),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
         VerticalGap(10)
         AnimatedContent(
             targetState = page,
             transitionSpec = {
-                (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 12 }) togetherWith fadeOut(tween(150))
+                val forward = targetState > initialState
+                (fadeIn(tween(260)) + scaleIn(tween(340), initialScale = 0.94f) +
+                    slideInHorizontally(tween(320)) { if (forward) it / 7 else -it / 7 }) togetherWith
+                    (fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.97f))
             },
             label = "page",
         ) { p ->

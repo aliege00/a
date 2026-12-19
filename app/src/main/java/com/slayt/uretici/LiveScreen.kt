@@ -6,6 +6,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -111,16 +113,21 @@ private fun LiveStatusCard(state: PresentationUiState, settings: AppSettings) {
         if (active) {
             VerticalGap(8)
             val determinate = state.phase == Phase.GENERATING_SLIDES && state.slideTotal > 0
+            val fraction by animateFloatAsState(
+                targetValue = if (state.slideTotal > 0) (state.slideCurrent.toFloat() / state.slideTotal).coerceIn(0f, 1f) else 0f,
+                animationSpec = tween(450),
+                label = "liveFraction",
+            )
             if (determinate) {
                 LinearProgressIndicator(
-                    progress = { (state.slideCurrent.toFloat() / state.slideTotal).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    progress = { fraction },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(PillShape),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
                 )
             } else {
                 LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(PillShape),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
                 )
@@ -184,7 +191,15 @@ private fun ActivityCard(state: PresentationUiState) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(MaterialTheme.colorScheme.background, RoundedCornerShape(14.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                                MaterialTheme.colorScheme.background.copy(alpha = 0.5f),
+                                            )
+                                        ),
+                                        RoundedCornerShape(16.dp),
+                                    )
                                     .padding(12.dp)
                             ) {
                                 Text(

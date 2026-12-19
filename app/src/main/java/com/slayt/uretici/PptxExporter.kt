@@ -190,13 +190,26 @@ object PptxExporter {
         val font = SlaytFont.current.pptxName
         val shapes = StringBuilder()
         var id = 2
+        val accent = hex(page.accent)
+        val minimal = page.variant == ThemeVariant.MINIMAL
+        val accentSlide = page.variant == ThemeVariant.ACCENT
+        // Slayt çizimiyle aynı yumuşak süslemeler (önizleme / PDF / PPTX uyumu).
+        if (!minimal) {
+            if (accentSlide) {
+                shapes.append(rectShape(id++, 0f, 0f, 1280f, 250f, accent, alphaPercent = 14))
+            }
+            shapes.append(ovalShape(id++, 954f, -204f, 460f, 460f, accent, alphaPercent = if (accentSlide) 12 else 8))
+            shapes.append(ovalShape(id++, -144f, 516f, 400f, 400f, accent, alphaPercent = if (accentSlide) 12 else 8))
+            shapes.append(ovalShape(id++, 1170f, 12f, 28f, 28f, accent, alphaPercent = if (accentSlide) 60 else 42))
+            if (!hasImage) {
+                shapes.append(roundRectShape(id++, 52f, 224f, 1176f, 364f, "FFFFFF", alphaPercent = if (accentSlide) 7 else 5, radius = 8000))
+            }
+        }
         if (page.showBar) {
-            shapes.append(
-                rectShape(id++, SlideStyle.BAR_X, SlideStyle.BAR_Y, page.barW, SlideStyle.BAR_H, hex(page.accent))
-            )
+            shapes.append(roundRectShape(id++, SlideStyle.BAR_X, SlideStyle.BAR_Y, page.barW, SlideStyle.BAR_H, accent, radius = 50000))
         }
         if (page.highlightBox) {
-            shapes.append(rectShape(id++, 52f, 584f, 1176f, 96f, hex(SlideStyle.ACCENT_DARK)))
+            shapes.append(roundRectShape(id++, 52f, 584f, 1176f, 96f, accent, alphaPercent = 19, radius = 22000))
         }
         if (hasImage) {
             shapes.append(pictureShape(id++, SlideStyle.IMG_X, SlideStyle.IMG_Y, SlideStyle.IMG_W, SlideStyle.IMG_H))
@@ -232,12 +245,52 @@ object PptxExporter {
             "</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
     }
 
-    private fun rectShape(id: Int, x: Float, y: Float, w: Float, h: Float, color: String): String =
+    private fun fillXml(color: String, alphaPercent: Int): String =
+        if (alphaPercent >= 100) {
+            "<a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill>"
+        } else {
+            "<a:solidFill><a:srgbClr val=\"$color\"><a:alpha val=\"${alphaPercent * 1000}\"/></a:srgbClr></a:solidFill>"
+        }
+
+    private fun rectShape(id: Int, x: Float, y: Float, w: Float, h: Float, color: String, alphaPercent: Int = 100): String =
         "<p:sp><p:nvSpPr><p:cNvPr id=\"$id\" name=\"Shape $id\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
             "<p:spPr><a:xfrm><a:off x=\"${(x * EMU).toLong()}\" y=\"${(y * EMU).toLong()}\"/>" +
             "<a:ext cx=\"${(w * EMU).toLong()}\" cy=\"${(h * EMU).toLong()}\"/></a:xfrm>" +
             "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>" +
-            "<a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"
+            fillXml(color, alphaPercent) + "<a:ln><a:noFill/></a:ln></p:spPr></p:sp>"
+
+    /** Yuvarlatılmış dikdörtgen; [radius] 0..50000 arası ayar değeridir (50000 = tam yuvarlak). */
+    private fun roundRectShape(
+        id: Int,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        color: String,
+        alphaPercent: Int = 100,
+        radius: Int = 12000,
+    ): String =
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"$id\" name=\"Shape $id\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+            "<p:spPr><a:xfrm><a:off x=\"${(x * EMU).toLong()}\" y=\"${(y * EMU).toLong()}\"/>" +
+            "<a:ext cx=\"${(w * EMU).toLong()}\" cy=\"${(h * EMU).toLong()}\"/></a:xfrm>" +
+            "<a:prstGeom prst=\"roundRect\"><a:avLst><a:gd name=\"adj\" fmla=\"val $radius\"/></a:avLst></a:prstGeom>" +
+            fillXml(color, alphaPercent) + "<a:ln><a:noFill/></a:ln></p:spPr></p:sp>"
+
+    /** Elips; [x], [y] sol üst köşe, [w], [h] genişlik ve yüksekliktir (tasarım birimi). */
+    private fun ovalShape(
+        id: Int,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        color: String,
+        alphaPercent: Int = 100,
+    ): String =
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"$id\" name=\"Shape $id\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+            "<p:spPr><a:xfrm><a:off x=\"${(x * EMU).toLong()}\" y=\"${(y * EMU).toLong()}\"/>" +
+            "<a:ext cx=\"${(w * EMU).toLong()}\" cy=\"${(h * EMU).toLong()}\"/></a:xfrm>" +
+            "<a:prstGeom prst=\"ellipse\"><a:avLst/></a:prstGeom>" +
+            fillXml(color, alphaPercent) + "<a:ln><a:noFill/></a:ln></p:spPr></p:sp>"
 
     private fun pictureShape(id: Int, x: Float, y: Float, w: Float, h: Float): String =
         "<p:pic><p:nvPicPr><p:cNvPr id=\"$id\" name=\"Photo $id\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>" +

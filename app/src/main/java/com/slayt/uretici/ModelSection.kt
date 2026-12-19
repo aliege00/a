@@ -191,13 +191,23 @@ private fun CatalogRow(
     val downloading = state.download?.takeIf { it.modelId == model.id }
     val downloaded = model.id in state.downloadedIds
     val selected = downloaded && state.modelName == model.fileName
+    val shape = RoundedCornerShape(18.dp)
+    val borderColor = MaterialTheme.colorScheme.primary.copy(alpha = if (downloaded) 0.45f else 0.08f)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-            .border(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
-            .padding(12.dp),
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.30f),
+                    )
+                ),
+                shape,
+            )
+            .border(1.dp, borderColor, shape)
+            .padding(13.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
