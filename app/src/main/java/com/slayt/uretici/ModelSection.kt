@@ -2,6 +2,7 @@ package com.slayt.uretici
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,8 +15,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,25 +56,35 @@ private fun HardwareCard(state: PresentationUiState) {
         VerticalGap(8)
         val d = state.device
         if (d == null) {
-            Text(stringResource(R.string.hardware_none), color = SlaytWhite.copy(alpha = 0.6f), fontSize = 14.sp)
+            Text(stringResource(R.string.hardware_none), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 14.sp)
             return@SectionCard
         }
+        var expanded by rememberSaveable { mutableStateOf(false) }
         MetricRow(stringResource(R.string.hardware_device), d.deviceName)
         MetricRow(stringResource(R.string.hardware_ram), stringResource(R.string.value_gb, d.ramGb))
-        MetricRow(stringResource(R.string.hardware_cores), d.cores.toString())
-        MetricRow(stringResource(R.string.hardware_abi), d.abi)
-        MetricRow(stringResource(R.string.hardware_android), d.androidVersion)
-        MetricRow(stringResource(R.string.hardware_storage), formatBytes(d.freeStorageBytes))
+        if (expanded) {
+            MetricRow(stringResource(R.string.hardware_cores), d.cores.toString())
+            MetricRow(stringResource(R.string.hardware_abi), d.abi)
+            MetricRow(stringResource(R.string.hardware_android), d.androidVersion)
+            MetricRow(stringResource(R.string.hardware_storage), formatBytes(d.freeStorageBytes))
+        }
         VerticalGap(8)
         ModelCatalog.byId(d.recommendedModelId)?.let { rec ->
             Text(
                 text = stringResource(R.string.recommendation, rec.name),
-                color = SlaytBlue,
+                color = MaterialTheme.colorScheme.primary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 lineHeight = 18.sp,
             )
+            VerticalGap(6)
         }
+        PillButton(
+            text = stringResource(
+                if (expanded) R.string.hardware_hide_details else R.string.hardware_show_details,
+            ),
+            onClick = { expanded = !expanded },
+        )
     }
 }
 
@@ -87,12 +103,12 @@ private fun ModelCard(
         if (name == null) {
             Text(
                 text = stringResource(R.string.model_none),
-                color = SlaytWhite.copy(alpha = 0.6f),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
             )
         } else {
-            Text(text = name, color = SlaytWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 21.sp)
+            Text(text = name, color = MaterialTheme.colorScheme.onBackground, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 21.sp)
             val size = state.modelSizeBytes
             val profile = state.device
             if (size != null && profile != null) {
@@ -108,7 +124,7 @@ private fun ModelCard(
             VerticalGap(4)
             Text(
                 text = stringResource(R.string.backend_label, state.backendName),
-                color = SlaytWhite.copy(alpha = 0.6f),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                 fontSize = 12.sp,
             )
         }
@@ -120,7 +136,7 @@ private fun ModelCard(
         )
         state.modelMessage?.let { msg ->
             VerticalGap(8)
-            Text(text = msg, color = SlaytError, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(text = msg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, lineHeight = 18.sp)
         }
 
         VerticalGap(16)
@@ -147,10 +163,10 @@ private fun ModelCard(
                 RunMode.GPU -> R.string.mode_gpu_info
             }
         )
-        Text(text = modeInfo, color = SlaytWhite.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 17.sp)
+        Text(text = modeInfo, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 12.sp, lineHeight = 17.sp)
         state.modeNotice?.let { notice ->
             VerticalGap(4)
-            Text(text = notice, color = SlaytError, fontSize = 12.sp, lineHeight = 17.sp)
+            Text(text = notice, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, lineHeight = 17.sp)
         }
 
         VerticalGap(16)
@@ -179,13 +195,14 @@ private fun CatalogRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(SlaytBlack.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .border(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = model.name,
-                color = SlaytWhite,
+                color = MaterialTheme.colorScheme.onBackground,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 lineHeight = 19.sp,
@@ -199,13 +216,13 @@ private fun CatalogRow(
         VerticalGap(4)
         Text(
             text = stringResource(R.string.catalog_meta, formatBytes(model.sizeBytes), model.license),
-            color = SlaytWhite.copy(alpha = 0.65f),
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
             fontSize = 12.sp,
         )
         VerticalGap(2)
         Text(
             text = stringResource(model.noteRes),
-            color = SlaytWhite.copy(alpha = 0.65f),
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
             fontSize = 12.sp,
             lineHeight = 17.sp,
         )
@@ -226,27 +243,27 @@ private fun CatalogRow(
                         formatBytes(downloading.doneBytes),
                         formatBytes(total),
                     ),
-                    color = SlaytWhite.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
                     fontSize = 12.sp,
                 )
                 VerticalGap(6)
                 LinearProgressIndicator(
                     progress = { fraction },
                     modifier = Modifier.fillMaxWidth().height(6.dp),
-                    color = SlaytBlue,
-                    trackColor = SlaytWhite.copy(alpha = 0.15f),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.15f),
                 )
             } else {
                 Text(
                     text = stringResource(R.string.download_verifying),
-                    color = SlaytWhite.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
                     fontSize = 12.sp,
                 )
                 VerticalGap(6)
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().height(6.dp),
-                    color = SlaytBlue,
-                    trackColor = SlaytWhite.copy(alpha = 0.15f),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.15f),
                 )
             }
             VerticalGap(8)
@@ -298,8 +315,9 @@ private fun fitText(fit: ModelFit): String = stringResource(
     }
 )
 
+@Composable
 private fun fitColor(fit: ModelFit): Color = when (fit) {
-    ModelFit.COMPATIBLE -> SlaytWhite.copy(alpha = 0.65f)
-    ModelFit.BORDERLINE -> SlaytBlue
-    ModelFit.TOO_LARGE -> SlaytError
+    ModelFit.COMPATIBLE -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f)
+    ModelFit.BORDERLINE -> MaterialTheme.colorScheme.primary
+    ModelFit.TOO_LARGE -> MaterialTheme.colorScheme.error
 }

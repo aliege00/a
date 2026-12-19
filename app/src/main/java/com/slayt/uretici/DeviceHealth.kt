@@ -1,5 +1,6 @@
 package com.slayt.uretici
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -33,6 +34,18 @@ object DeviceHealth {
         tempC >= HOT_TEMP_C -> 10_000L
         tempC >= WARM_TEMP_C -> 5_000L
         else -> 0L
+    }
+
+    /** Bellek bilgisi: [0] boş bellek, [1] toplam bellek (bayt). Okunamazsa null. */
+    fun memory(context: Context): LongArray? {
+        return try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return null
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            longArrayOf(info.availMem, info.totalMem)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** Pil ve sıcaklık bilgisini okur; okunamazsa boş değer döner. */

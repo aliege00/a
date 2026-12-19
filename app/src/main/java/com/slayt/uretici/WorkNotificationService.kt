@@ -31,7 +31,7 @@ class WorkNotificationService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name)
-                val notif = build(title, latestText)
+                val notif = build(title, latestText, latestProgress)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
                 } else {
@@ -45,7 +45,7 @@ class WorkNotificationService : Service() {
                 if (foregroundStarted) {
                     val title = intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.app_name)
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.notify(NOTIFICATION_ID, build(title, latestText))
+                    nm.notify(NOTIFICATION_ID, build(title, latestText, latestProgress))
                 }
             }
         }
@@ -73,7 +73,7 @@ class WorkNotificationService : Service() {
         nm.createNotificationChannel(channel)
     }
 
-    private fun build(title: String, text: String): Notification {
+    private fun build(title: String, text: String, progress: Int?): Notification {
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -89,6 +89,7 @@ class WorkNotificationService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .setCategory(Notification.CATEGORY_PROGRESS)
+            .setProgress(100, progress?.coerceIn(0, 100) ?: 0, progress == null)
             .build()
     }
 
@@ -102,9 +103,13 @@ class WorkNotificationService : Service() {
         @Volatile
         private var latestText: String = ""
 
-        /** Başlangıç ve güncelleme bildirimlerinin kullanacağı en son metin. */
-        fun setLatestText(text: String) {
+        @Volatile
+        private var latestProgress: Int? = null
+
+        /** Başlangıç ve güncelleme bildirimlerinin kullanacağı en son metin ve ilerleme (0-100). */
+        fun setLatestText(text: String, progress: Int? = null) {
             latestText = text
+            latestProgress = progress
         }
     }
 }

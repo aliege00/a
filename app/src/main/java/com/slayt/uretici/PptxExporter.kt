@@ -1,5 +1,6 @@
 package com.slayt.uretici
 
+import java.io.File
 import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -27,7 +28,12 @@ object PptxExporter {
             zip.closeEntry()
         }
 
-        put("[Content_Types].xml", contentTypes(pages.size))
+        // Fotoğrafları topla: her farklı dosya için bir medya numarası.
+        val mediaPaths = pages.mapNotNull { it.imagePath }.filter { File(it).exists() }.distinct()
+        val media = LinkedHashMap<String, Int>()
+        mediaPaths.forEachIndexed { i, path -> media[path] = i + 1 }
+
+        put("[Content_Types].xml", contentTypes(pages.size, mediaPaths))
         put("_rels/.rels", rootRels())
         put("ppt/presentation.xml", presentation(pages.size))
         put("ppt/_rels/presentation.xml.rels", presentationRels(pages.size))
@@ -37,13 +43,27 @@ object PptxExporter {
         put("ppt/slideLayouts/_rels/slideLayout1.xml.rels", slideLayoutRels())
         put("ppt/theme/theme1.xml", theme())
 
+        mediaPaths.forEach { path ->
+            val index = media.getValue(path)
+            val ext = extensionOf(path)
+            zip.putNextEntry(ZipEntry("ppt/media/image$index.$ext"))
+            File(path).inputStream().use { input -> input.copyTo(zip) }
+            zip.closeEntry()
+        }
+
         pages.forEachIndexed { i, page ->
             val n = i + 1
-            put("ppt/slides/slide$n.xml", slideXml(page))
+            val imageIndex = page.imagePath?.let { media[it] }
+            val imageExt = page.imagePath?.takeIf { imageIndex != null }?.let(::extensionOf)
+            put("ppt/slides/slide$n.xml", slideXml(page, imageIndex != null))
+            val imageRel = if (imageIndex != null && imageExt != null) {
+                "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../media/image$imageIndex.$imageExt\"/>"
+            } else ""
             put(
                 "ppt/slides/_rels/slide$n.xml.rels",
                 "$XML_HEAD<Relationships xmlns=\"$REL_NS\">" +
                     "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>" +
+                    imageRel +
                     "</Relationships>",
             )
         }
@@ -51,13 +71,24 @@ object PptxExporter {
         zip.flush()
     }
 
-    private fun contentTypes(slideCount: Int): String {
+    private fun extensionOf(path: String): String {
+        val ext = path.substringAfterLast('.', "jpg").lowercase()
+        return if (ext == "png") "png" else "jpg"
+    }
+
+    private fun contentTypes(slideCount: Int, mediaPaths: List<String>): String {
         val slides = (1..slideCount).joinToString("") {
             "<Override PartName=\"/ppt/slides/slide$it.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>"
+        }
+        val exts = mediaPaths.map(::extensionOf).distinct()
+        val imageDefaults = buildString {
+            if ("jpg" in exts) append("<Default Extension=\"jpg\" ContentType=\"image/jpeg\"/>")
+            if ("png" in exts) append("<Default Extension=\"png\" ContentType=\"image/png\"/>")
         }
         return "$XML_HEAD<Types xmlns=\"$CT_NS\">" +
             "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
             "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+            imageDefaults +
             "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>" +
             "<Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>" +
             "<Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>" +
@@ -134,9 +165,9 @@ object PptxExporter {
             "<a:accent5><a:srgbClr val=\"A6C8FF\"/></a:accent5><a:accent6><a:srgbClr val=\"334E7A\"/></a:accent6>" +
             "<a:hlink><a:srgbClr val=\"2F7DF6\"/></a:hlink><a:folHlink><a:srgbClr val=\"8BB8FF\"/></a:folHlink>" +
             "</a:clrScheme>" +
-            "<a:fontScheme name=\"Slayt\">" +
-            "<a:majorFont><a:latin typeface=\"Arial\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont>" +
-            "<a:minorFont><a:latin typeface=\"Arial\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont>" +
+                                "<a:fontScheme name=\"Slayt\">" +
+            "<a:majorFont><a:latin typeface=\"${escape(SlaytFont.current.pptxName)}\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont>" +
+            "<a:minorFont><a:latin typeface=\"${escape(SlaytFont.current.pptxName)}\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont>" +
             "</a:fontScheme>" +
             "<a:fmtScheme name=\"Slayt\">" +
             "<a:fillStyleLst>$fills</a:fillStyleLst>" +
@@ -155,10 +186,14 @@ object PptxExporter {
             shapes +
             "</p:spTree>"
 
-    private fun slideXml(page: FittedSlide): String {
+    private fun slideXml(page: FittedSlide, hasImage: Boolean): String {
+        val font = SlaytFont.current.pptxName
         val shapes = StringBuilder()
         var id = 2
         shapes.append(rectShape(id++, SlideStyle.BAR_X, SlideStyle.BAR_Y, SlideStyle.BAR_W, SlideStyle.BAR_H, hex(SlideStyle.BLUE)))
+        if (hasImage) {
+            shapes.append(pictureShape(id++, SlideStyle.IMG_X, SlideStyle.IMG_Y, SlideStyle.IMG_W, SlideStyle.IMG_H))
+        }
         for (b in page.blocks) {
             val sz = (b.fontSize * 0.75f * 100).toInt() // tasarım px -> punto (96 dpi -> 72 pt)
             val algn = when (b.align) {
@@ -171,7 +206,7 @@ object PptxExporter {
             val paras = b.lines.joinToString("") { line ->
                 "<a:p><a:pPr algn=\"$algn\"/><a:r>" +
                     "<a:rPr lang=\"tr-TR\" sz=\"$sz\" b=\"$bold\" dirty=\"0\">" +
-                    "<a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill><a:latin typeface=\"Arial\"/>" +
+                    "<a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill><a:latin typeface=\"$font\"/>" +
                     "</a:rPr><a:t>${escape(line)}</a:t></a:r></a:p>"
             }
             shapes.append(
@@ -196,6 +231,13 @@ object PptxExporter {
             "<a:ext cx=\"${(w * EMU).toLong()}\" cy=\"${(h * EMU).toLong()}\"/></a:xfrm>" +
             "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>" +
             "<a:solidFill><a:srgbClr val=\"$color\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>"
+
+    private fun pictureShape(id: Int, x: Float, y: Float, w: Float, h: Float): String =
+        "<p:pic><p:nvPicPr><p:cNvPr id=\"$id\" name=\"Photo $id\"/><p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>" +
+            "<p:blipFill><a:blip r:embed=\"rId2\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>" +
+            "<p:spPr><a:xfrm><a:off x=\"${(x * EMU).toLong()}\" y=\"${(y * EMU).toLong()}\"/>" +
+            "<a:ext cx=\"${(w * EMU).toLong()}\" cy=\"${(h * EMU).toLong()}\"/></a:xfrm>" +
+            "<a:prstGeom prst=\"roundRect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>"
 
     private fun hex(color: Int): String = String.format("%06X", color and 0xFFFFFF)
 

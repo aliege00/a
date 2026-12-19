@@ -2,10 +2,81 @@
 <resources>
     <string name="app_name">Mobil Slayt Üretici</string>
 
-    <string name="screen_subtitle">Adım 5 · Dayanıklılık</string>
+    <string name="screen_subtitle">Sunum · Araştırma · Canlı izleme</string>
 
     <string name="tab_presentation">Sunum</string>
     <string name="tab_chat">Sohbet</string>
+    <string name="tab_live">Canlı</string>
+    <string name="tab_settings">Ayarlar</string>
+
+    <string name="internet_title">İnternet erişimi</string>
+    <string name="internet_on_info">Açık: önce araştırma planı yapar, güvenilir kaynaklardan bilgi toplar ve konuya uygun fotoğraflar indirir.</string>
+    <string name="internet_off_info">Kapalı: sunum sırasında internet kapalı diye sorulur. Sadece modeli kullanabilir veya metin yapıştırabilirsin.</string>
+    <string name="offline_dialog_title">İnternet kapalı</string>
+    <string name="offline_dialog_text">İnternet erişimi kapalı. Nasıl devam etmek istersin?</string>
+    <string name="offline_paste">Metin Yapıştır</string>
+    <string name="offline_ai_only">Sadece AI Kullan (dış bilgi yok, sadece düşünce gücü)</string>
+    <string name="offline_paste_hint">Metin yapıştırmak için bu pencereyi kapat ve "Konu veya notlar" alanına metnini ekle. Sonra tekrar Sunum Oluştur\'a bas.</string>
+
+    <string name="status_researching">İnternet araştırması yapılıyor…</string>
+    <string name="research_notes_label">İnternetten toplanan bilgiler:</string>
+    <string name="activity_internet_closed">İnternet erişimi kapalı: araştırma atlandı</string>
+    <string name="activity_research_offline">İnternet bağlantısı yok: araştırma atlandı</string>
+    <string name="activity_ai_only">İnternet kapalı: sadece AI kullanılıyor (dış bilgi yok)</string>
+    <string name="notif_research_plan">Araştırma planı hazırlanıyor…</string>
+    <string name="notif_research_search">İnternette bilgi aranıyor…</string>
+    <string name="notif_research_summary">Kaynaklar özetleniyor…</string>
+    <string name="notif_research_images">Fotoğraflar aranıyor…</string>
+    <string name="activity_research_plan">Araştırma planı yapılıyor…</string>
+    <string name="activity_research_plan_done">Araştırma planı hazır</string>
+    <string name="activity_research_item">• %1$s</string>
+    <string name="activity_research_search">Güvenilir kaynaklar aranıyor…</string>
+    <string name="activity_research_found">%1$d kaynak bulundu</string>
+    <string name="activity_research_none">Kaynak bulunamadı</string>
+    <string name="activity_research_source">Kaynak: %1$s</string>
+    <string name="activity_research_summarize">Kaynaklar özetleniyor…</string>
+    <string name="activity_research_summarized">Kaynaklar özetlendi</string>
+    <string name="activity_research_images">Konuya uygun fotoğraflar aranıyor…</string>
+    <string name="activity_research_images_found">%1$d fotoğraf indirildi</string>
+    <string name="activity_research_images_none">Fotoğraf bulunamadı</string>
+
+    <string name="live_status_title">Canlı sistem</string>
+    <string name="live_status_idle">Hazır. Sunum veya sohbet başlatınca burada izleyebilirsin.</string>
+    <string name="live_status_done">Üretim tamamlandı</string>
+    <string name="live_model">Model</string>
+    <string name="live_internet">İnternet</string>
+    <string name="live_yes">Açık</string>
+    <string name="live_no">Kapalı</string>
+    <string name="live_system_title">Cihaz ve bellek</string>
+    <string name="live_ram">Bellek (boş / toplam)</string>
+    <string name="live_ram_value">%1$s / %2$s</string>
+    <string name="live_cores">Çekirdek</string>
+    <string name="live_backend">Arka uç</string>
+    <string name="research_title">Araştırma</string>
+    <string name="research_plan_title">Araştırma planı</string>
+    <string name="research_sources_title">Kaynaklar (%1$d)</string>
+    <string name="research_images_title">Fotoğraflar (%1$d)</string>
+
+    <string name="theme_title">Tema</string>
+    <string name="theme_info">Hazır bir tema seç veya aşağıda kendi temanı oluştur. Renkler hemen uygulanır.</string>
+    <string name="theme_custom">Özel</string>
+    <string name="theme_preview_card">Kart</string>
+    <string name="theme_preview_button">Düğme</string>
+    <string name="custom_theme_title">Kendi temanı oluştur</string>
+    <string name="custom_theme_info">Vurgu, arka plan ve kart rengini seç. Kaydet\'e basınca tema uygulanır.</string>
+    <string name="custom_theme_primary">Vurgu rengi</string>
+    <string name="custom_theme_background">Arka plan rengi</string>
+    <string name="custom_theme_surface">Kart rengi</string>
+    <string name="custom_theme_save">Özel Temayı Kaydet</string>
+
+    <string name="font_title">Yazı tipi</string>
+    <string name="font_info">Arayüz ve slayt yazı tipini seç. Başka bir font için cihazından TTF veya OTF dosyası seç.</string>
+    <string name="font_samsung">Varsayılan (Samsung fontu)</string>
+    <string name="font_device">Cihazın fontu</string>
+    <string name="font_custom">Diğer (font yükle)</string>
+    <string name="font_selected">Seçili font: %1$s</string>
+    <string name="font_loaded">Font yüklendi: %1$s</string>
+    <string name="font_load_failed">Font yüklenemedi: %1$s</string>
 
     <string name="model_title">Model</string>
     <string name="model_none">Henüz model seçilmedi. Aşağıdan indir veya cihazından bir GGUF dosyası seç.</string>
@@ -20,6 +91,8 @@
     <string name="hardware_abi">Mimari</string>
     <string name="hardware_android">Android</string>
     <string name="hardware_storage">Boş depolama</string>
+    <string name="hardware_show_details">Ayrıntıları göster</string>
+    <string name="hardware_hide_details">Ayrıntıları gizle</string>
     <string name="value_gb">%1$.1f GB</string>
     <string name="recommendation">Öneri: %1$s</string>
 
@@ -83,14 +156,42 @@
 
     <string name="preview_title">Önizleme</string>
     <string name="preview_counter">%1$d / %2$d</string>
-    <string name="preview_prev">‹ Önceki</string>
-    <string name="preview_next">Sonraki ›</string>
+    <string name="preview_prev">Önceki</string>
+    <string name="preview_next">Sonraki</string>
     <string name="preview_empty">Slaytlar oluşunca burada görünür.</string>
     <string name="overflow_info">Taşma koruması: %1$d slayt %2$d sayfaya bölündü.</string>
     <string name="export_pdf">PDF Kaydet</string>
     <string name="export_pptx">PPTX Kaydet</string>
     <string name="export_done">Dosya kaydedildi.</string>
     <string name="export_failed">Dışa aktarma başarısız: %1$s</string>
+
+    <string name="editor_open">Önizlemeyi Aç</string>
+    <string name="editor_title">Sunum önizleme</string>
+    <string name="editor_close">Kapat</string>
+    <string name="editor_hint">Slaytları burada elle değiştirebilir veya AI\'ya ne yapmasını söyleyebilirsin. Değişiklikler PDF ve PPTX çıktısına da yansır.</string>
+    <string name="editor_ai_title">AI\'ya söyle</string>
+    <string name="editor_ai_label">Ne değişsin? Örn: bu slaytı kısalt, başlığı değiştir</string>
+    <string name="editor_ai_apply">Uygula</string>
+    <string name="editor_ai_note">İstek seçili slayta uygulanır.</string>
+    <string name="slide_add">Slayt Ekle</string>
+    <string name="slide_ai_edit">AI ile Değiştir</string>
+    <string name="add_slide_title">Yeni Slayt Ekle</string>
+    <string name="add_slide_topic_label">Konu veya başlık</string>
+    <string name="add_slide_ai">AI ile Oluştur</string>
+    <string name="add_slide_manual">Boş Slayt Ekle</string>
+    <string name="add_slide_hint">AI ile oluşturmak için konuyu yaz ve AI ile Oluştur\'a bas. Kendin yazmak için Boş Slayt Ekle\'ye bas, sonra Düzenle ile doldur.</string>
+    <string name="add_slide_default_title">Yeni Slayt</string>
+    <string name="add_slide_default_bullet">İçerik ekle</string>
+    <string name="slide_added">Slayt %1$d eklendi: %2$s</string>
+    <string name="ai_busy_edit">AI slaytı değiştiriyor…</string>
+    <string name="ai_busy_add">AI yeni slayt yazıyor…</string>
+    <string name="activity_ai_edit">AI slayt %1$d değiştiriyor…</string>
+    <string name="activity_ai_edited">AI slayt %1$d değiştirdi: %2$s</string>
+    <string name="activity_ai_edit_failed">AI isteği uygulayamadı, slayt değişmedi</string>
+    <string name="activity_ai_edit_cancelled">AI değişikliği durduruldu</string>
+    <string name="activity_ai_add">AI yeni slayt yazıyor: %1$s</string>
+    <string name="activity_ai_added">AI slayt %1$d ekledi: %2$s</string>
+    <string name="activity_ai_add_failed">AI yeni slayt oluşturamadı</string>
 
     <string name="slide_actions_title">Slayt %1$d işlemleri</string>
     <string name="slide_edit">Düzenle</string>
@@ -171,4 +272,38 @@
     <string name="notif_downloading">Model indiriliyor: %1$s</string>
     <string name="notif_downloading_progress">Model indiriliyor: %1$s · %%%2$d</string>
     <string name="notif_verifying">Model doğrulanıyor: %1$s</string>
+
+    <string name="agents_title">Ajanlar</string>
+    <string name="agents_info">Her ajan bir roldür; tek model sırayla çalışır. Kapalı ajan atlanır. Orkestratör her zaman açıktır.</string>
+    <string name="agents_profile">Profil</string>
+    <string name="agent_profile_fast">Hızlı</string>
+    <string name="agent_profile_balanced">Dengeli</string>
+    <string name="agent_profile_full">Tam</string>
+    <string name="agent_orchestrator">Orkestratör</string>
+    <string name="agent_orchestrator_desc">Plan ve akış. Kapatılamaz.</string>
+    <string name="agent_research">Araştırma</string>
+    <string name="agent_research_desc">Olgu ve kaynak toplar. İnternet ayrıca açılmalı.</string>
+    <string name="agent_writer">Yazar</string>
+    <string name="agent_writer_desc">Başlık, madde, vurgu ve not yazar. Kapalıysa basit bölme kullanılır ve kalite düşer.</string>
+    <string name="agent_design">Tasarım</string>
+    <string name="agent_design_desc">Düzen ve vurgu seçer.</string>
+    <string name="agent_typography">Tipografi ve Detay</string>
+    <string name="agent_typography_desc">Kural tabanlı boyut, boşluk ve sığdırma. Taşma koruması hep çalışır.</string>
+    <string name="agent_animation">Animasyon</string>
+    <string name="agent_animation_desc">Geçiş ve öğe animasyonları. Ana anahtar kapalıyken pasiftir.</string>
+    <string name="agent_writer_off">Yazar ajanı kapalı: basit bölme kullanıldı, kalite düşebilir.</string>
+    <string name="agent_research_off">Araştırma ajanı kapalı: araştırma atlandı.</string>
+    <string name="agent_core">Çekirdek</string>
+    <string name="agent_metrics_title">Ajan ölçümleri</string>
+    <string name="agent_metrics_empty">Henüz ölçüm yok. Bir sunum üret ve buradan karşılaştır.</string>
+    <string name="agent_metric_row">%1$s: %2$d çağrı · %3$.1f sn · %4$d token · %5$d MB · %6$d başarı / %7$d hata</string>
+    <string name="agent_metric_plan">Orkestratör plan çağrısı: %1$.1f sn</string>
+    <string name="agent_metric_writer_last">Yazar son slayt: %1$.1f sn · slayt başına ort. %2$.1f sn</string>
+    <string name="agent_plan_rules_title">Planı kuralla yap</string>
+    <string name="agent_plan_rules_desc">Açıksa plan için model çağrılmaz; başlıklar ve düzen kuralla seçilir. Plan çağrısı uzun sürerse bunu aç.</string>
+    <string name="activity_plan_rules">Plan kural ile yapıldı (model çağrılmadı)</string>
+    <string name="internet_permission_title">İnternet izni</string>
+    <string name="internet_permission_text">İnternet açıkken uygulama arama ve fotoğraf için ağa bağlanır. İzin veriyor musun?</string>
+    <string name="internet_permission_allow">İzin ver</string>
+    <string name="internet_permission_deny">Vazgeç</string>
 </resources>

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,8 +25,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppSettingsStore.init(applicationContext)
         setContent {
-            SlaytTheme {
+            val settings by AppSettingsStore.settings.collectAsState()
+            SlaytTheme(settings) {
                 val vm: PresentationViewModel = viewModel()
                 AppScreen(vm)
             }
@@ -35,6 +38,11 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppScreen(vm: PresentationViewModel) {
+    val state by vm.state.collectAsState()
+    if (state.editorOpen) {
+        EditorScreen(vm, Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         ScreenHeader()
@@ -47,10 +55,11 @@ private fun AppScreen(vm: PresentationViewModel) {
             label = "tab",
             modifier = Modifier.weight(1f),
         ) { current ->
-            if (current == 0) {
-                PresentationTab(vm, Modifier.fillMaxSize())
-            } else {
-                ChatTab(vm, Modifier.fillMaxSize())
+            when (current) {
+                0 -> PresentationTab(vm, Modifier.fillMaxSize())
+                1 -> ChatTab(vm, Modifier.fillMaxSize())
+                2 -> LiveTab(vm, Modifier.fillMaxSize())
+                else -> SettingsTab(vm, Modifier.fillMaxSize())
             }
         }
     }

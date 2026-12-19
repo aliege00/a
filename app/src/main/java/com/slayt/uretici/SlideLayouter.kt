@@ -13,6 +13,10 @@ object SlideStyle {
     const val BAR_Y = 60f
     const val BAR_W = 120f
     const val BAR_H = 10f
+    const val IMG_X = 860f
+    const val IMG_Y = 232f
+    const val IMG_W = 348f
+    const val IMG_H = 348f
 }
 
 /** Tek bir metin bloğu; satırlar önceden sarılmıştır. Konumlar 1280x720 tasarım birimidir. */
@@ -41,6 +45,8 @@ data class FittedSlide(
     val blocks: List<TextBlock>,
     /** Bu sayfanın geldiği slaytın sıfır tabanlı sırası. */
     val slideIndex: Int = 0,
+    /** Bu sayfada gösterilecek fotoğrafın yerel yolu; yoksa null. */
+    val imagePath: String? = null,
 )
 
 /**
@@ -50,6 +56,7 @@ data class FittedSlide(
 object SlideLayouter {
     private const val M = SlideStyle.MARGIN
     private const val CONTENT_W = SlideStyle.WIDTH - 2 * M
+    private const val IMAGE_CONTENT_W = SlideStyle.IMG_X - 40f - M
     private const val TITLE_Y = 88f
     private const val TITLE_H = 136f
     private const val BODY_Y = 248f
@@ -71,32 +78,42 @@ object SlideLayouter {
                     fontSize = 16f, bold = false, color = SlideStyle.MUTED,
                     align = TextBlock.RIGHT,
                 )
-                out.add(page.copy(number = number, slideIndex = slideIndex, blocks = page.blocks + footer))
+                val image = if (page.imagePath != null) slide.image else null
+                out.add(
+                    page.copy(number = number, slideIndex = slideIndex, blocks = page.blocks + footer, imagePath = image)
+                )
             }
         }
         return out
     }
 
     private fun layoutSlide(slide: Slide): List<FittedSlide> {
-        val body = fitBody(slide)
-        if (body != null) return listOf(build(slide, body))
+        val hasImage = slide.image != null
+        val bodyW = if (hasImage) IMAGE_CONTENT_W else CONTENT_W
+        val body = fitBody(slide, bodyW)
+        if (body != null) return listOf(build(slide, body, if (hasImage) slide.image else null))
 
         // Sığmadı: maddeleri iki sayfaya böl
         val groups = splitGroups(slide.bullets)
         if (groups.size > 1) {
-            return groups.map { g -> build(slide, listOf(forceBlock(g, M, BODY_Y, CONTENT_W, BODY_H))) }
+            val firstImage = if (hasImage) slide.image else null
+            return groups.mapIndexed { i, g ->
+                build(slide, listOf(forceBlock(g, M, BODY_Y, bodyW, BODY_H)), if (i == 0) firstImage else null)
+            }
         }
-        return listOf(build(slide, listOf(forceBlock(slide.bullets, M, BODY_Y, CONTENT_W, BODY_H))))
+        return listOf(
+            build(slide, listOf(forceBlock(slide.bullets, M, BODY_Y, bodyW, BODY_H)), if (hasImage) slide.image else null)
+        )
     }
 
-    private fun fitBody(slide: Slide): List<TextBlock>? {
-        if (slide.layout == SlideLayout.IKI_SUTUN && slide.bullets.size >= 2) {
+    private fun fitBody(slide: Slide, width: Float): List<TextBlock>? {
+        if (slide.layout == SlideLayout.IKI_SUTUN && slide.bullets.size >= 2 && width == CONTENT_W) {
             val mid = (slide.bullets.size + 1) / 2
             val left = fitBlock(slide.bullets.take(mid), M, BODY_Y, 540f, BODY_H)
             val right = fitBlock(slide.bullets.drop(mid), M + 540f + 56f, BODY_Y, 540f, BODY_H)
             return if (left != null && right != null) listOf(left, right) else null
         }
-        val block = fitBlock(slide.bullets, M, BODY_Y, CONTENT_W, BODY_H) ?: return null
+        val block = fitBlock(slide.bullets, M, BODY_Y, width, BODY_H) ?: return null
         return listOf(block)
     }
 
@@ -127,12 +144,12 @@ object SlideLayouter {
         return TextBlock(lines, x, y, w, h, size, false, SlideStyle.WHITE)
     }
 
-    private fun build(slide: Slide, body: List<TextBlock>): FittedSlide {
+    private fun build(slide: Slide, body: List<TextBlock>, imagePath: String? = null): FittedSlide {
         val blocks = mutableListOf<TextBlock>()
         blocks.add(titleBlock(slide))
         blocks.addAll(body)
         blocks.add(highlightBlock(slide.highlight))
-        return FittedSlide(number = 0, title = slide.title, blocks = blocks)
+        return FittedSlide(number = 0, title = slide.title, blocks = blocks, imagePath = imagePath)
     }
 
     private fun titleBlock(slide: Slide): TextBlock {

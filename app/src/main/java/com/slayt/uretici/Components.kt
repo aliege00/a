@@ -3,7 +3,9 @@ package com.slayt.uretici
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,10 +19,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -35,37 +36,66 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun ScreenHeader(modifier: Modifier = Modifier) {
-    Column(modifier = modifier.padding(horizontal = 20.dp).padding(top = 20.dp)) {
+    Column(modifier = modifier.padding(horizontal = 20.dp).padding(top = 18.dp, bottom = 2.dp)) {
         Text(
             text = stringResource(R.string.app_name),
-            color = SlaytWhite,
-            fontSize = 24.sp,
+            color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.4).sp,
         )
+        Spacer(Modifier.height(2.dp))
         Text(
             text = stringResource(R.string.screen_subtitle),
-            color = SlaytWhite.copy(alpha = 0.6f),
-            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+            fontSize = 13.sp,
         )
     }
 }
 
 @Composable
 fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
-    TabRow(selectedTabIndex = selected, containerColor = SlaytBlack, contentColor = SlaytWhite) {
-        Tab(selected = selected == 0, onClick = { onSelect(0) }, text = { Text(stringResource(R.string.tab_presentation)) })
-        Tab(selected = selected == 1, onClick = { onSelect(1) }, text = { Text(stringResource(R.string.tab_chat)) })
+    val tabs = listOf(R.string.tab_presentation, R.string.tab_chat, R.string.tab_live, R.string.tab_settings)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(top = 12.dp, bottom = 4.dp)
+            .background(MaterialTheme.colorScheme.surface, PillShape)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        tabs.forEachIndexed { index, label ->
+            val active = selected == index
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(PillShape)
+                    .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent, PillShape)
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 9.dp, horizontal = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(label),
+                    color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                )
+            }
+        }
     }
 }
 
 @Composable
 fun SectionCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.07f)),
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             content()
         }
     }
@@ -84,12 +114,14 @@ fun PrimaryButton(
         enabled = enabled,
         shape = PillShape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (active) SlaytNavy else SlaytBlue,
-            contentColor = SlaytWhite,
+            containerColor = if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary,
+            contentColor = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
+            disabledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
         ),
-        modifier = modifier.height(56.dp),
+        modifier = modifier.height(54.dp),
     ) {
-        Text(text = text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        Text(text = text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.2.sp)
     }
 }
 
@@ -109,11 +141,16 @@ fun PillButton(
 ) {
     val solid = filled || selected
     val container = when {
-        selected -> SlaytBlue
-        filled -> if (active) SlaytNavy else SlaytBlue
+        selected -> MaterialTheme.colorScheme.primary
+        filled -> if (active) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary
         else -> Color.Transparent
     }
-    val content = if (enabled || selected) SlaytWhite else SlaytWhite.copy(alpha = 0.4f)
+    val content = when {
+        selected || (filled && !active) -> MaterialTheme.colorScheme.onPrimary
+        filled && active -> MaterialTheme.colorScheme.onSurface
+        enabled -> MaterialTheme.colorScheme.onBackground
+        else -> MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f)
+    }
     OutlinedButton(
         onClick = onClick,
         enabled = enabled && !selected,
@@ -124,10 +161,10 @@ fun PillButton(
             disabledContainerColor = container,
             disabledContentColor = content,
         ),
-        border = if (solid) null else BorderStroke(1.dp, SlaytWhite.copy(alpha = if (enabled) 0.3f else 0.15f)),
+        border = if (solid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = if (enabled) 0.25f else 0.12f)),
         modifier = modifier,
     ) {
-        Text(text = text, fontWeight = if (solid) FontWeight.SemiBold else FontWeight.Normal)
+        Text(text = text, fontSize = 14.sp, fontWeight = if (solid) FontWeight.SemiBold else FontWeight.Medium)
     }
 }
 
@@ -136,11 +173,11 @@ fun PillButton(
 fun PillBadge(text: String, modifier: Modifier = Modifier, highlighted: Boolean = true) {
     Text(
         text = text,
-        color = SlaytWhite,
-        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onBackground,
+        fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
         modifier = modifier
-            .background(if (highlighted) SlaytBlue else SlaytNavy, PillShape)
+            .background(if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface, PillShape)
             .padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
@@ -150,12 +187,32 @@ fun MetricRow(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = label, color = SlaytWhite.copy(alpha = 0.7f), fontSize = 14.sp)
-        Text(text = value, color = SlaytWhite, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(text = label, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f), fontSize = 13.sp)
+        Text(text = value, color = MaterialTheme.colorScheme.onBackground, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** Ölçüm kartındaki iki sütunlu küçük hücre. */
+@Composable
+fun MetricTile(label: String, value: String, modifier: Modifier = Modifier, emphasized: Boolean = false) {
+    Column(
+        modifier = modifier
+            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Text(text = label, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f), fontSize = 11.sp, lineHeight = 14.sp)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            text = value,
+            color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 18.sp,
+        )
     }
 }
 
@@ -179,13 +236,13 @@ fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier) {
     ) {
         Text(
             text = message.text,
-            color = SlaytWhite,
+            color = if (message.fromUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
             fontSize = 14.sp,
             lineHeight = 20.sp,
             modifier = Modifier
                 .widthIn(max = 300.dp)
                 .background(
-                    if (message.fromUser) SlaytBlue else SlaytNavy,
+                    if (message.fromUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
                     RoundedCornerShape(18.dp),
                 )
                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -195,32 +252,58 @@ fun ChatBubble(message: ChatMessage, modifier: Modifier = Modifier) {
 
 @Composable
 fun StatusLine(state: PresentationUiState) {
+    val active = state.phase == Phase.LOADING_MODEL ||
+        state.phase == Phase.RESEARCHING ||
+        state.phase == Phase.SUMMARIZING ||
+        state.phase == Phase.DRAFTING ||
+        state.phase == Phase.GENERATING_SLIDES
     val text: String
     val color: Color
     when (state.phase) {
-        Phase.LOADING_MODEL -> { text = stringResource(R.string.status_loading); color = SlaytWhite.copy(alpha = 0.7f) }
-        Phase.SUMMARIZING -> { text = stringResource(R.string.status_summarizing); color = SlaytWhite.copy(alpha = 0.7f) }
-        Phase.DRAFTING -> { text = stringResource(R.string.status_drafting); color = SlaytWhite.copy(alpha = 0.7f) }
+        Phase.LOADING_MODEL -> { text = stringResource(R.string.status_loading); color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f) }
+        Phase.RESEARCHING -> { text = stringResource(R.string.status_researching); color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f) }
+        Phase.SUMMARIZING -> { text = stringResource(R.string.status_summarizing); color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f) }
+        Phase.DRAFTING -> { text = stringResource(R.string.status_drafting); color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f) }
         Phase.GENERATING_SLIDES -> {
             text = stringResource(R.string.status_slides, state.slideCurrent, state.slideTotal)
-            color = SlaytWhite.copy(alpha = 0.7f)
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f)
         }
-        Phase.CANCELLED -> { text = stringResource(R.string.status_cancelled); color = SlaytWhite.copy(alpha = 0.7f) }
-        Phase.LOAD_FAILED -> { text = stringResource(R.string.status_load_failed); color = SlaytError }
-        Phase.ERROR -> { text = stringResource(R.string.error_prefix, state.errorDetail ?: ""); color = SlaytError }
+        Phase.CANCELLED -> { text = stringResource(R.string.status_cancelled); color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f) }
+        Phase.LOAD_FAILED -> { text = stringResource(R.string.status_load_failed); color = MaterialTheme.colorScheme.error }
+        Phase.ERROR -> { text = stringResource(R.string.error_prefix, state.errorDetail ?: ""); color = MaterialTheme.colorScheme.error }
         else -> return
     }
-    Text(text = text, color = color, fontSize = 14.sp)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(text = text, color = color, fontSize = 13.sp, lineHeight = 18.sp)
+        if (active) {
+            Spacer(Modifier.height(8.dp))
+            val determinate = state.phase == Phase.GENERATING_SLIDES && state.slideTotal > 0
+            if (determinate) {
+                LinearProgressIndicator(
+                    progress = { (state.slideCurrent.toFloat() / state.slideTotal).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(4.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
+                )
+            }
+        }
+    }
 }
 
 @Composable
 fun MetricLabel(text: String) {
-    Text(text = text, color = SlaytWhite.copy(alpha = 0.7f), fontSize = 13.sp)
+    Text(text = text, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
 fun CardTitle(text: String) {
-    Text(text = text, color = SlaytWhite, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    Text(text = text, color = MaterialTheme.colorScheme.onBackground, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp)
 }
 
 @Composable

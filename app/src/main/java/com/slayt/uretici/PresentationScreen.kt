@@ -17,10 +17,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +32,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +61,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
     val state by vm.state.collectAsState()
     val chat by vm.chat.collectAsState()
+    val settings by AppSettingsStore.settings.collectAsState()
+    var showOfflineDialog by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::selectModel)
     }
@@ -85,8 +88,8 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         ModelSection(
             state = state,
@@ -107,9 +110,11 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
             onClick = {
                 if (state.running) {
                     vm.cancel()
-                } else {
+                } else if (settings.internetEnabled) {
                     askNotifications()
-                    vm.run()
+                    vm.run(research = true)
+                } else {
+                    showOfflineDialog = true
                 }
             },
             enabled = (state.modelUri != null && !chat.running && state.download == null && state.regeneratingIndex == null) || state.running,
@@ -117,9 +122,19 @@ fun PresentationTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth(),
         )
         StatusLine(state)
-        ActivityCard(state)
-        MetricsCard(state)
+        InternetCard()
         PreviewCard(state, vm, pdfLauncher::launch, pptxLauncher::launch)
+        if (showOfflineDialog) {
+            OfflineDialog(
+                onDismiss = { showOfflineDialog = false },
+                onPaste = { showOfflineDialog = false },
+                onAiOnly = {
+                    showOfflineDialog = false
+                    askNotifications()
+                    vm.run(research = false)
+                },
+            )
+        }
     }
 }
 
@@ -131,7 +146,7 @@ private fun ResumeCard(state: PresentationUiState, vm: PresentationViewModel, ch
         VerticalGap(6)
         Text(
             text = stringResource(R.string.resume_info, cp.outline.title, cp.slides.size, cp.outline.items.size),
-            color = SlaytWhite.copy(alpha = 0.75f),
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
             fontSize = 13.sp,
             lineHeight = 18.sp,
         )
@@ -151,92 +166,7 @@ private fun ResumeCard(state: PresentationUiState, vm: PresentationViewModel, ch
         }
         if (state.modelUri == null) {
             VerticalGap(6)
-            Text(stringResource(R.string.resume_need_model), color = SlaytError, fontSize = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun ActivityCard(state: PresentationUiState) {
-    if (state.activity.isEmpty()) return
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val pulseAlpha by pulse.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
-        label = "pulseAlpha",
-    )
-    SectionCard(modifier = Modifier.animateContentSize()) {
-        CardTitle(stringResource(R.string.activity_title))
-        VerticalGap(8)
-        state.activity.forEach { entry ->
-            val running = entry.status == ActivityStatus.RUNNING
-            val dot = when (entry.status) {
-                ActivityStatus.RUNNING -> SlaytBlue.copy(alpha = pulseAlpha)
-                ActivityStatus.DONE -> SlaytWhite.copy(alpha = 0.8f)
-                ActivityStatus.NOTE -> SlaytWhite.copy(alpha = 0.4f)
-                ActivityStatus.WARN -> SlaytError
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 6.dp)
-                        .size(8.dp)
-                        .background(dot, CircleShape)
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = entry.text,
-                        color = if (entry.status == ActivityStatus.WARN) SlaytError
-                        else if (entry.status == ActivityStatus.NOTE) SlaytWhite.copy(alpha = 0.6f)
-                        else SlaytWhite,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    )
-                    if (running && entry.kind == ActivityKind.SLIDE && state.liveOutput.isNotEmpty()) {
-                        val partial = SlidePipeline.parsePartialSlide(state.liveOutput)
-                        if (!partial.isEmpty) {
-                            Spacer(Modifier.height(6.dp))
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(SlaytNavy, RoundedCornerShape(14.dp))
-                                    .padding(12.dp)
-                            ) {
-                                Text(
-                                    text = partial.title.ifEmpty { stringResource(R.string.live_title_waiting) },
-                                    color = SlaytWhite,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    lineHeight = 19.sp,
-                                )
-                                partial.bullets.forEach { bullet ->
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "• $bullet",
-                                        color = SlaytWhite.copy(alpha = 0.85f),
-                                        fontSize = 13.sp,
-                                        lineHeight = 18.sp,
-                                    )
-                                }
-                                if (partial.highlight.isNotEmpty()) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = partial.highlight,
-                                        color = SlaytBlue,
-                                        fontSize = 13.sp,
-                                        lineHeight = 18.sp,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            Text(stringResource(R.string.resume_need_model), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
         }
     }
 }
@@ -251,62 +181,22 @@ private fun InputField(state: PresentationUiState, vm: PresentationViewModel) {
         minLines = 3,
         maxLines = 8,
         shape = RoundedCornerShape(20.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            disabledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
+            disabledBorderColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f),
+            cursorColor = MaterialTheme.colorScheme.primary,
+            focusedLabelColor = MaterialTheme.colorScheme.primary,
+            unfocusedLabelColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f),
+            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+            disabledTextColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+        ),
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-@Composable
-private fun MetricsCard(state: PresentationUiState) {
-    SectionCard(modifier = Modifier.animateContentSize()) {
-        CardTitle(stringResource(R.string.metrics_title))
-        VerticalGap(8)
-        val m = state.metrics
-        MetricRow(stringResource(R.string.metric_load), ms(m.loadMs))
-        MetricRow(stringResource(R.string.metric_prompt), ms(m.promptMs))
-        MetricRow(stringResource(R.string.metric_first_token), ms(m.firstTokenMs))
-        MetricRow(stringResource(R.string.metric_total), ms(m.totalMs))
-        MetricRow(
-            stringResource(R.string.metric_speed),
-            m.tokensPerSec?.let { stringResource(R.string.value_speed, it) } ?: stringResource(R.string.value_none),
-        )
-        MetricRow(
-            stringResource(R.string.metric_tokens),
-            m.genTokens?.toString() ?: stringResource(R.string.value_none),
-        )
-        MetricRow(stringResource(R.string.metric_retries), m.retries.toString())
-        MetricRow(stringResource(R.string.metric_fallbacks), m.fallbacks.toString())
-        MetricRow(stringResource(R.string.metric_threads), m.threads.toString())
-        val thermal = state.thermal
-        val batteryPercent = thermal?.batteryPercent
-        val batteryText = when {
-            batteryPercent == null -> stringResource(R.string.value_none)
-            thermal?.charging == true -> stringResource(R.string.value_battery_charging, batteryPercent)
-            else -> stringResource(R.string.value_battery, batteryPercent)
-        }
-        MetricRow(stringResource(R.string.metric_battery), batteryText)
-        val tempC = thermal?.tempC
-        MetricRow(
-            stringResource(R.string.metric_temperature),
-            if (tempC == null) stringResource(R.string.value_none) else stringResource(R.string.value_temp, tempC),
-        )
-        if (tempC != null && tempC >= DeviceHealth.WARM_TEMP_C) {
-            VerticalGap(6)
-            Text(
-                text = stringResource(R.string.thermal_warning),
-                color = SlaytError,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-            )
-        } else if (thermal?.lowBattery == true) {
-            VerticalGap(6)
-            Text(
-                text = stringResource(R.string.battery_warning),
-                color = SlaytError,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-            )
-        }
-    }
 }
 
 @Composable
@@ -322,7 +212,7 @@ private fun PreviewCard(
             VerticalGap(8)
             Text(
                 text = stringResource(R.string.preview_empty),
-                color = SlaytWhite.copy(alpha = 0.6f),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                 fontSize = 14.sp,
             )
             return@SectionCard
@@ -342,7 +232,7 @@ private fun PreviewCard(
             CardTitle(stringResource(R.string.preview_title))
             Text(
                 text = stringResource(R.string.preview_counter, page + 1, pages.size),
-                color = SlaytWhite.copy(alpha = 0.6f),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                 fontSize = 13.sp,
             )
         }
@@ -361,7 +251,7 @@ private fun PreviewCard(
                 VerticalGap(8)
                 Text(
                     text = stringResource(R.string.overflow_info, state.slides.size, pages.size),
-                    color = SlaytWhite.copy(alpha = 0.6f),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                     fontSize = 12.sp,
                 )
             }
@@ -379,6 +269,14 @@ private fun PreviewCard(
                 enabled = page < pages.lastIndex,
             )
         }
+
+        VerticalGap(10)
+        PillButton(
+            text = stringResource(R.string.editor_open),
+            onClick = vm::openEditor,
+            filled = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         SlideActions(
             state = state,
@@ -400,7 +298,7 @@ private fun PreviewCard(
         AnimatedVisibility(visible = state.exportMessage != null) {
             Text(
                 text = state.exportMessage.orEmpty(),
-                color = SlaytWhite.copy(alpha = 0.75f),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.75f),
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 8.dp),
             )
@@ -456,7 +354,7 @@ private fun SlideActions(
     VerticalGap(12)
     Text(
         text = stringResource(R.string.slide_actions_title, slideIndex + 1),
-        color = SlaytWhite.copy(alpha = 0.7f),
+        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
         fontSize = 13.sp,
         fontWeight = FontWeight.SemiBold,
     )
@@ -488,7 +386,7 @@ private fun SlideActions(
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = stringResource(R.string.slide_regenerating, i + 1),
-                color = SlaytBlue,
+                color = MaterialTheme.colorScheme.primary,
                 fontSize = 13.sp,
                 modifier = Modifier.weight(1f),
             )
@@ -498,7 +396,7 @@ private fun SlideActions(
 }
 
 @Composable
-private fun SlideEditDialog(
+fun SlideEditDialog(
     slide: Slide,
     onDismiss: () -> Unit,
     onSave: (String, List<String>, String) -> Unit,
@@ -511,8 +409,8 @@ private fun SlideEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SlaytNavy,
-        title = { Text(stringResource(R.string.slide_edit_title), color = SlaytWhite) },
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(R.string.slide_edit_title), color = MaterialTheme.colorScheme.onBackground) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -559,3 +457,80 @@ private fun SlideEditDialog(
 @Composable
 private fun ms(value: Long?): String =
     if (value == null) stringResource(R.string.value_none) else stringResource(R.string.value_ms, value)
+
+@Composable
+private fun InternetCard() {
+    val settings by AppSettingsStore.settings.collectAsState()
+    SectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                CardTitle(stringResource(R.string.internet_title))
+                VerticalGap(4)
+                Text(
+                    text = stringResource(
+                        if (settings.internetEnabled) R.string.internet_on_info else R.string.internet_off_info
+                    ),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = settings.internetEnabled,
+                onCheckedChange = { AppSettingsStore.setInternet(it) },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                    checkedTrackColor = MaterialTheme.colorScheme.primary,
+                    uncheckedThumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    uncheckedTrackColor = MaterialTheme.colorScheme.background,
+                    uncheckedBorderColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.25f),
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflineDialog(onDismiss: () -> Unit, onPaste: () -> Unit, onAiOnly: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(R.string.offline_dialog_title), color = MaterialTheme.colorScheme.onSurface) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(R.string.offline_dialog_text),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                )
+                PillButton(
+                    text = stringResource(R.string.offline_paste),
+                    onClick = onPaste,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                PillButton(
+                    text = stringResource(R.string.offline_ai_only),
+                    onClick = onAiOnly,
+                    filled = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(R.string.offline_paste_hint),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.slide_edit_cancel))
+            }
+        },
+    )
+}

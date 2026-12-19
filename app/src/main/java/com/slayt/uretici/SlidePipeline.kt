@@ -42,7 +42,20 @@ object SlideSchemas {
 }
 """
 
-    /** Tek slayt: title, bullets (2-4), highlight, layout. */
+    /** İnternet araştırma planı: adımlar ve arama soruları. */
+    const val RESEARCH = """
+{
+  "type": "object",
+  "properties": {
+    "plan": { "type": "array", "minItems": 2, "maxItems": 5, "items": { "type": "string" } },
+    "queries": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "type": "string" } }
+  },
+  "required": ["plan", "queries"],
+  "additionalProperties": false
+}
+"""
+
+    /** Tek slayt: title, bullets (2-4), highlight, layout; isteğe bağlı notes. */
     const val SLIDE = """
 {
   "type": "object",
@@ -50,6 +63,7 @@ object SlideSchemas {
     "title": { "type": "string" },
     "bullets": { "type": "array", "minItems": 2, "maxItems": 4, "items": { "type": "string" } },
     "highlight": { "type": "string" },
+    "notes": { "type": "string" },
     "layout": { "type": "string", "enum": ["baslik", "iki_sutun", "madde_listesi", "ozet"] }
   },
   "required": ["title", "bullets", "highlight", "layout"],
@@ -57,6 +71,8 @@ object SlideSchemas {
 }
 """
 }
+
+data class ResearchPlan(val plan: List<String>, val queries: List<String>)
 
 object SlidePipeline {
     const val CHUNK_CHARS = 900
@@ -68,6 +84,53 @@ object SlidePipeline {
     const val RETRY_NOTE =
         "\n\nYour previous answer was not usable. Return JSON that matches the schema exactly. " +
             "Use 2-4 non-empty bullets, a non-empty title and a non-empty highlight."
+
+    fun researchPlanSystem(): String =
+        "You are a research planner. Plan how to research the user's topic on the internet and write short search queries. " +
+            "Return JSON only. Fields: plan (2 to 5 short research steps in the user's language) and queries " +
+            "(1 to 3 short search queries; use the topic's language and one English query if the topic is not English). " +
+            "Write all text in the same language as the user's input."
+
+    fun researchPlanUser(input: String): String =
+        "Topic:\n${truncate(input, 900)}\n\nCreate the research plan and search queries."
+
+    fun researchSummarySystem(): String =
+        "You summarize web research into short factual notes for a presentation. " +
+            "Keep key facts, names and numbers from the sources. Write in the same language as the topic. " +
+            "Output plain text only, 4 to 7 short lines, no JSON, no markdown."
+
+    fun researchSummaryUser(topic: String, sources: String): String =
+        "Topic: $topic\n\nSources:\n$sources\n\nWrite the key facts."
+
+    fun parseResearchPlan(raw: String): ResearchPlan? {
+        return try {
+            val obj = JSONObject(extractJson(raw) ?: return null)
+            val planArr = obj.optJSONArray("plan") ?: return null
+            val queryArr = obj.optJSONArray("queries") ?: return null
+            val plan = (0 until planArr.length()).mapNotNull { i ->
+                planArr.optString(i, "").trim().takeIf { it.isNotEmpty() }
+            }.take(5)
+            val queries = (0 until queryArr.length()).mapNotNull { i ->
+                queryArr.optString(i, "").trim().takeIf { it.isNotEmpty() }
+            }.take(3)
+            if (plan.isEmpty() || queries.isEmpty()) null else ResearchPlan(plan, queries)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun fallbackResearchPlan(input: String): ResearchPlan {
+        val line = input.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty().ifEmpty { input.trim() }
+        val topic = truncate(line, 60)
+        return ResearchPlan(
+            plan = listOf(
+                if (looksTurkish(input)) "Konu hakkında güvenilir kaynakları bul" else "Find reliable sources about the topic",
+                if (looksTurkish(input)) "Temel bilgileri özetle" else "Summarize the key facts",
+                if (looksTurkish(input)) "Konuya uygun fotoğraflar seç" else "Find relevant photos",
+            ),
+            queries = listOf(topic),
+        )
+    }
 
     fun outlineSystem(): String =
         "You are an expert presentation planner. Plan a short, clear slide deck from the user's topic or notes. " +
@@ -111,6 +174,35 @@ object SlidePipeline {
         sb.append("\nReturn JSON only.")
         return sb.toString()
     }
+
+    fun editSystem(): String =
+        "You are an expert presentation editor. Rewrite ONE slide so that it follows the change request. " +
+            "Return JSON only. Fields: title (short slide heading), bullets (2 to 4 short, specific bullets, no numbering), " +
+            "highlight (one short takeaway sentence), layout (one of: baslik, iki_sutun, madde_listesi, ozet). " +
+            "Apply the request exactly. Keep the same language as the slide and stay on its topic."
+
+    fun editUser(presentationTitle: String, slide: Slide, instruction: String, notes: String): String =
+        buildString {
+            append("Presentation title: ").append(presentationTitle).append('\n')
+            append("Current slide ").append(slide.number).append(":\n")
+            append("title: ").append(slide.title).append('\n')
+            append("bullets: ").append(slide.bullets.joinToString(" | ")).append('\n')
+            append("highlight: ").append(slide.highlight).append('\n')
+            append("layout: ").append(slide.layout.wire).append('\n')
+            if (notes.isNotBlank()) append("Notes:\n").append(notes).append('\n')
+            append("\nChange request: ").append(truncate(instruction, 400)).append('\n')
+            append("Rewrite the slide with this change applied. Return JSON only.")
+        }
+
+    fun newSlideUser(presentationTitle: String, existingTitles: List<String>, topic: String): String =
+        buildString {
+            append("Presentation title: ").append(presentationTitle).append('\n')
+            if (existingTitles.isNotEmpty()) {
+                append("Existing slides: ").append(existingTitles.joinToString("; ")).append('\n')
+            }
+            append("Write a new slide about: ").append(truncate(topic, 200)).append('\n')
+            append("Do not repeat existing slides. Return JSON only.")
+        }
 
     fun summarySystem(): String =
         "You summarize text in 1-2 short sentences. Keep the key facts and names. " +
@@ -194,6 +286,7 @@ object SlidePipeline {
             val obj = JSONObject(jsonText)
             val title = obj.optString("title", "").trim()
             val highlight = obj.optString("highlight", "").trim()
+            val notes = obj.optString("notes", "").trim()
             val arr = obj.optJSONArray("bullets")
             val bullets = mutableListOf<String>()
             if (arr != null) {
@@ -211,6 +304,7 @@ object SlidePipeline {
                 bullets = cleanBullets,
                 highlight = highlight,
                 layout = SlideLayout.fromWire(obj.optString("layout", "")),
+                notes = truncate(notes, 240),
             )
         } catch (_: Exception) {
             null

@@ -39,6 +39,7 @@ object CheckpointStore {
                         .put("bullets", JSONArray(slide.bullets))
                         .put("highlight", slide.highlight)
                         .put("layout", slide.layout.wire)
+                        .put("image", slide.image ?: "")
                 )
             }
             root.put("slides", slides)
@@ -80,6 +81,7 @@ object CheckpointStore {
                     bullets = bullets,
                     highlight = o.optString("highlight"),
                     layout = SlideLayout.fromWire(o.optString("layout")),
+                    image = o.optString("image").takeIf { it.isNotEmpty() },
                 )
             }
             Checkpoint(

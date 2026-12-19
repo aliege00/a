@@ -1,14 +1,27 @@
 package com.slayt.uretici
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Typeface
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
 
 /** Önizleme ve PDF için ortak çizim. Tasarım birimlerini [scale] ile ölçekler. */
 object SlideDraw {
+
+    private var cachedPath: String? = null
+    private var cachedBitmap: Bitmap? = null
+
     fun draw(canvas: Canvas, slide: FittedSlide, scale: Float) {
         val bg = Paint().apply { color = SlideStyle.BG }
         canvas.drawRect(0f, 0f, SlideStyle.WIDTH * scale, SlideStyle.HEIGHT * scale, bg)
+
+        val image = slide.imagePath?.let(::loadBitmap)
+        if (image != null) {
+            drawImage(canvas, image, scale)
+        }
 
         val bar = Paint().apply { color = SlideStyle.BLUE; isAntiAlias = true }
         canvas.drawRect(
@@ -23,10 +36,7 @@ object SlideDraw {
         for (b in slide.blocks) {
             paint.color = b.color
             paint.textSize = b.fontSize * scale
-            paint.typeface = Typeface.create(
-                Typeface.SANS_SERIF,
-                if (b.bold) Typeface.BOLD else Typeface.NORMAL,
-            )
+            paint.typeface = SlaytFont.current.typeface(b.bold)
             paint.textAlign = when (b.align) {
                 TextBlock.CENTER -> Paint.Align.CENTER
                 TextBlock.RIGHT -> Paint.Align.RIGHT
@@ -43,5 +53,48 @@ object SlideDraw {
                 canvas.drawText(line, x, baseline, paint)
             }
         }
+    }
+
+    private fun loadBitmap(path: String): Bitmap? {
+        if (path == cachedPath && cachedBitmap != null && !cachedBitmap!!.isRecycled) return cachedBitmap
+        val bitmap = runCatching { BitmapFactory.decodeFile(path) }.getOrNull() ?: return null
+        cachedPath = path
+        cachedBitmap = bitmap
+        return bitmap
+    }
+
+    /** Fotoğrafı sağdaki yuvarlatılmış alana oranını bozmadan kırparak çizer. */
+    private fun drawImage(canvas: Canvas, bitmap: Bitmap, scale: Float) {
+        val dst = RectF(
+            SlideStyle.IMG_X * scale,
+            SlideStyle.IMG_Y * scale,
+            (SlideStyle.IMG_X + SlideStyle.IMG_W) * scale,
+            (SlideStyle.IMG_Y + SlideStyle.IMG_H) * scale,
+        )
+        val bw = bitmap.width.toFloat()
+        val bh = bitmap.height.toFloat()
+        val dstRatio = dst.width() / dst.height().coerceAtLeast(1f)
+        val srcRatio = bw / bh.coerceAtLeast(1f)
+        val src: Rect
+        if (srcRatio > dstRatio) {
+            val cropW = (bh * dstRatio).toInt().coerceAtLeast(1)
+            val left = ((bitmap.width - cropW) / 2).coerceAtLeast(0)
+            src = Rect(left, 0, left + cropW, bitmap.height)
+        } else {
+            val cropH = (bw / dstRatio).toInt().coerceAtLeast(1)
+            val top = ((bitmap.height - cropH) / 2).coerceAtLeast(0)
+            src = Rect(0, top, bitmap.width, top + cropH)
+        }
+        val clip = Path().apply {
+            addRoundRect(dst, 24f * scale, 24f * scale, Path.Direction.CW)
+        }
+        val paint = Paint().apply {
+            isAntiAlias = true
+            isFilterBitmap = true
+        }
+        canvas.save()
+        canvas.clipPath(clip)
+        canvas.drawBitmap(bitmap, src, dst, paint)
+        canvas.restore()
     }
 }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,7 +59,7 @@ fun ChatTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
                 item {
                     Text(
                         text = stringResource(R.string.chat_empty),
-                        color = SlaytWhite.copy(alpha = 0.6f),
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
                         fontSize = 14.sp,
                     )
                 }
@@ -79,7 +81,7 @@ fun ChatTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
             Spacer(Modifier.height(6.dp))
             Text(
                 text = stringResource(R.string.error_prefix, it),
-                color = SlaytError,
+                color = MaterialTheme.colorScheme.error,
                 fontSize = 13.sp,
             )
         }
@@ -90,16 +92,28 @@ fun ChatTab(vm: PresentationViewModel, modifier: Modifier = Modifier) {
                 value = chat.input,
                 onValueChange = vm::onChatInputChange,
                 enabled = !chat.running,
-                placeholder = { Text(stringResource(R.string.chat_input)) },
+                placeholder = { Text(stringResource(R.string.chat_input), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.45f)) },
                 maxLines = 4,
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(22.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    disabledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
+                    disabledBorderColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f),
+                    cursorColor = MaterialTheme.colorScheme.primary,
+                    focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                    disabledTextColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                ),
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
             PillButton(
                 text = stringResource(if (chat.running) R.string.chat_stop else R.string.chat_send),
                 onClick = { if (chat.running) vm.cancelChat() else vm.sendChat() },
-                enabled = chat.running || (chat.input.isNotBlank() && hasModel && !state.running && state.download == null),
+                enabled = chat.running || (chat.input.isNotBlank() && hasModel && !state.running && state.regeneratingIndex == null && state.download == null),
                 filled = true,
                 active = chat.running,
             )

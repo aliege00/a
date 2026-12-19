@@ -25,6 +25,7 @@ import kotlin.math.roundToInt
 enum class Phase {
     IDLE,
     LOADING_MODEL,
+    RESEARCHING,
     SUMMARIZING,
     DRAFTING,
     GENERATING_SLIDES,
@@ -81,19 +82,30 @@ data class PresentationUiState(
     val exporting: Boolean = false,
     val exportMessage: String? = null,
     val regeneratingIndex: Int? = null,
+    /** Önizleme ve düzenleme sayfası açık mı. */
+    val editorOpen: Boolean = false,
+    /** AI düzenlemesi sürerken gösterilen kısa durum yazısı. */
+    val aiBusyLabel: String? = null,
     /** Diske kaydedilmiş yarım kalan üretim; devam ettirilebilir. */
     val resume: Checkpoint? = null,
     /** Pil ve pil sıcaklığı anlık görüntüsü. */
     val thermal: ThermalInfo? = null,
     val activity: List<ActivityEntry> = emptyList(),
     val metrics: Metrics = Metrics(),
+    /** İnternet araştırması: plan, kaynaklar ve indirilen fotoğraflar. */
+    val researchPlan: List<String> = emptyList(),
+    val researchSources: List<ResearchSource> = emptyList(),
+    val researchImages: List<String> = emptyList(),
+    val fontMessage: String? = null,
+    /** Ajan başına çalışma, token, süre ve RAM ölçümleri. */
+    val agentMetrics: Map<AgentId, AgentMetric> = emptyMap(),
 )
 
 data class ChatMessage(val fromUser: Boolean, val text: String)
 
 enum class ActivityStatus { RUNNING, DONE, NOTE, WARN }
 
-enum class ActivityKind { INFO, OUTLINE, SLIDE }
+enum class ActivityKind { INFO, RESEARCH, OUTLINE, SLIDE }
 
 /** Canlı çalışma akışındaki tek adım. */
 data class ActivityEntry(
@@ -127,6 +139,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     @Volatile private var downloadCancelled = false
     @Volatile private var downloadConnection: HttpURLConnection? = null
     @Volatile private var workActive = false
+    private var lowBatteryNoted = false
 
     private val _state = MutableStateFlow(
         PresentationUiState(
@@ -268,7 +281,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 modelMessage = null,
             )
         }
-        startWork(app.getString(R.string.notif_downloading, model.name))
+        startWork(app.getString(R.string.notif_downloading, model.name), 0)
         downloadJob = viewModelScope.launch(Dispatchers.IO) {
             var succeeded = false
             var lastBucket = -1
@@ -289,7 +302,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                         val bucket = ((bytes * 100) / model.sizeBytes.coerceAtLeast(1)).toInt() / 5
                         if (bucket != lastBucket) {
                             lastBucket = bucket
-                            updateWork(app.getString(R.string.notif_downloading_progress, model.name, bucket * 5))
+                            updateWork(app.getString(R.string.notif_downloading_progress, model.name, bucket * 5), bucket * 5)
                         }
                     },
                     onVerifying = {
@@ -298,7 +311,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                                 s.copy(download = DownloadState(modelId, model.sizeBytes, DownloadPhase.VERIFYING))
                             } else s
                         }
-                        updateWork(app.getString(R.string.notif_verifying, model.name))
+                        updateWork(app.getString(R.string.notif_verifying, model.name), 100)
                     },
                 )
                 succeeded = true
@@ -365,8 +378,8 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    /** Modeli yükler (gerekirse), taslak üretir, sonra slaytları tek tek üretir. */
-    fun run() {
+    /** Modeli yükler (gerekirse), istenirse internetten araştırır, taslak üretir, sonra slaytları tek tek üretir. */
+    fun run(research: Boolean = false) {
         val s = _state.value
         val uriStr = s.modelUri
         if (s.running || _chat.value.running || s.download != null || s.regeneratingIndex != null) return
@@ -386,6 +399,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             )
         }
         cancelRequested = false
+        lowBatteryNoted = false
         startWork(app.getString(R.string.notif_preparing))
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -393,10 +407,35 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 if (!prepareModel(uriStr, threads)) return@launch
 
                 val usage = Usage()
+                var sourceText = input
+                var images: List<String> = emptyList()
+
+                // 0) İnternet açıksa: plan yap, güvenilir bilgi topla, fotoğraf indir.
+                if (research) {
+                    if (!agentOn(AgentId.RESEARCH)) {
+                        note(app.getString(R.string.agent_research_off), ActivityStatus.WARN)
+                    } else if (!AppSettingsStore.settings.value.internetEnabled) {
+                        note(app.getString(R.string.activity_internet_closed), ActivityStatus.WARN)
+                    } else if (!WebResearch.isOnline(app)) {
+                        note(app.getString(R.string.activity_research_offline), ActivityStatus.WARN)
+                    } else {
+                        val outcome = runResearch(input, usage)
+                        images = outcome.images
+                        if (outcome.notes.isNotBlank()) {
+                            sourceText = input + "\n\n" + app.getString(R.string.research_notes_label) + "\n" + outcome.notes
+                        }
+                        if (cancelRequested) {
+                            finishFrom(usage, emptyList())
+                            return@launch
+                        }
+                    }
+                } else if (!AppSettingsStore.settings.value.internetEnabled) {
+                    note(app.getString(R.string.activity_ai_only), ActivityStatus.NOTE)
+                }
 
                 // 1) Uzun notları parçala ve özetle
-                val chunks = SlidePipeline.chunkText(input)
-                var condensed = input
+                val chunks = SlidePipeline.chunkText(sourceText)
+                var condensed = sourceText
                 if (chunks.size > 1) {
                     _state.update { it.copy(phase = Phase.SUMMARIZING) }
                     updateWork(app.getString(R.string.status_summarizing))
@@ -428,8 +467,19 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 updateWork(app.getString(R.string.status_drafting))
                 val outlineStep = begin(app.getString(R.string.activity_outline), ActivityKind.OUTLINE)
                 val retriesBeforeOutline = usage.retries
-                val outline = if (cancelRequested) SlidePipeline.fallbackOutline(condensed)
-                else generateOutline(condensed, usage)
+                val lang = AgentPrompts.outputLanguage(input)
+                val outlineStart = SystemClock.elapsedRealtime()
+                val outlineTokens = usage.genTokens
+                val planByRules = AppSettingsStore.settings.value.planWithRules
+                val outline = if (cancelRequested || planByRules) SlidePipeline.fallbackOutline(condensed)
+                else generateOutline(condensed, usage, lang)
+                if (planByRules) note(app.getString(R.string.activity_plan_rules), ActivityStatus.NOTE)
+                recordAgent(
+                    AgentId.ORCHESTRATOR,
+                    SystemClock.elapsedRealtime() - outlineStart,
+                    usage.genTokens - outlineTokens,
+                    ok = !cancelRequested,
+                )
                 end(outlineStep, app.getString(R.string.activity_outline_done, outline.title, outline.items.size))
                 if (usage.retries > retriesBeforeOutline) {
                     note(app.getString(R.string.activity_outline_retry), ActivityStatus.NOTE)
@@ -442,7 +492,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 val initialCheckpoint = Checkpoint(outline, condensed, emptyList())
                 CheckpointStore.save(app.filesDir, initialCheckpoint)
                 if (!cancelRequested) _state.update { it.copy(resume = initialCheckpoint) }
-                val produced = produceSlides(outline, condensed, emptyList(), usage)
+                val produced = produceSlides(outline, condensed, emptyList(), usage, images, lang)
                 finishFrom(usage, produced)
             } catch (t: Throwable) {
                 failRun(t)
@@ -459,9 +509,12 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         condensed: String,
         initial: List<Slide>,
         usage: Usage,
+        images: List<String> = emptyList(),
+        lang: String = AgentPrompts.outputLanguage(condensed),
     ): List<Slide> {
         val produced = initial.toMutableList()
         if (cancelRequested) return produced
+        var writerOffNoted = false
         _state.update {
             it.copy(
                 phase = Phase.GENERATING_SLIDES,
@@ -470,20 +523,36 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 slideCurrent = produced.size,
             )
         }
-        updateWork(app.getString(R.string.notif_generating, outline.title))
+        val total = outline.items.size
+        updateWork(app.getString(R.string.notif_generating, outline.title), 0)
         for ((index, item) in outline.items.withIndex()) {
             if (index < produced.size) continue
             if (cancelRequested) break
 
-            applyThermalPolicy()
+            applyThermalPolicy(index, total)
             if (cancelRequested) break
 
             _state.update { it.copy(slideCurrent = index + 1) }
-            updateWork(app.getString(R.string.notif_slide, index + 1, outline.items.size))
+            updateWork(app.getString(R.string.notif_slide, index + 1, total), index * 100 / total)
             val step = begin(app.getString(R.string.activity_slide_writing, index + 1, item.title), ActivityKind.SLIDE)
             val retriesBefore = usage.retries
             val fallbacksBefore = usage.fallbacks
-            val slide = generateSlide(condensed, outline, index, produced.map { it.title }, usage)
+            val writerOn = agentOn(AgentId.WRITER)
+            if (!writerOn && !writerOffNoted) {
+                writerOffNoted = true
+                note(app.getString(R.string.agent_writer_off), ActivityStatus.WARN)
+            }
+            val writeStart = SystemClock.elapsedRealtime()
+            val writeTokens = usage.genTokens
+            val rawSlide = if (writerOn) generateSlide(condensed, outline, index, produced.map { it.title }, usage, lang)
+            else SlidePipeline.fallbackSlide(item, index + 1, condensed)
+            recordAgent(
+                AgentId.WRITER,
+                SystemClock.elapsedRealtime() - writeStart,
+                usage.genTokens - writeTokens,
+                ok = writerOn && usage.fallbacks == fallbacksBefore,
+            )
+            val slide = if (rawSlide.image == null) rawSlide.copy(image = images.getOrNull(index)) else rawSlide
             if (cancelRequested) {
                 end(step, app.getString(R.string.activity_slide_stopped, index + 1), ActivityStatus.NOTE)
                 break
@@ -513,28 +582,149 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                     thermal = DeviceHealth.read(app),
                 )
             }
-            updateWork(app.getString(R.string.notif_slide_done, produced.size, outline.items.size))
+            updateWork(app.getString(R.string.notif_slide_done, produced.size, total), produced.size * 100 / total)
         }
         return produced
     }
 
     /** Sıcaklık ve pili okur; sıcaksa iptal edilebilir bekleme ekler, düşük pilde uyarır. */
-    private suspend fun applyThermalPolicy() {
+    private suspend fun applyThermalPolicy(index: Int, total: Int) {
         val info = DeviceHealth.read(app)
         _state.update { it.copy(thermal = info) }
         val waitMs = DeviceHealth.cooldownMs(info.tempC)
+        val percent = if (total > 0) index * 100 / total else 0
         if (waitMs > 0) {
-            note(
-                app.getString(R.string.activity_thermal_slow, info.tempC?.roundToInt() ?: 0, waitMs / 1000),
-                ActivityStatus.WARN,
+            val message = app.getString(
+                R.string.activity_thermal_slow,
+                info.tempC?.roundToInt() ?: 0,
+                waitMs / 1000,
             )
+            note(message, ActivityStatus.WARN)
+            updateWork(message, percent)
             val until = SystemClock.elapsedRealtime() + waitMs
             while (!cancelRequested && SystemClock.elapsedRealtime() < until) {
                 delay(250)
             }
         }
-        if (info.lowBattery) {
+        if (info.lowBattery && !lowBatteryNoted) {
+            lowBatteryNoted = true
             note(app.getString(R.string.activity_battery_low, info.batteryPercent ?: 0), ActivityStatus.WARN)
+        }
+    }
+
+    private class ResearchOutcome(val notes: String, val images: List<String>)
+
+    /** İnternet araştırması: önce plan, sonra güvenilir kaynaklar, özet ve fotoğraflar. */
+    private suspend fun runResearch(input: String, usage: Usage): ResearchOutcome {
+        _state.update {
+            it.copy(
+                phase = Phase.RESEARCHING,
+                researchPlan = emptyList(),
+                researchSources = emptyList(),
+                researchImages = emptyList(),
+            )
+        }
+
+        // 1) Araştırma planı
+        updateWork(app.getString(R.string.notif_research_plan), null)
+        val planStep = begin(app.getString(R.string.activity_research_plan), ActivityKind.RESEARCH)
+        val plan = generateWithRetry(
+            system = SlidePipeline.researchPlanSystem(),
+            user = SlidePipeline.researchPlanUser(input),
+            schema = SlideSchemas.RESEARCH,
+            maxTokens = 200,
+            usage = usage,
+            fallback = { SlidePipeline.fallbackResearchPlan(input) },
+            parse = { SlidePipeline.parseResearchPlan(it) },
+        )
+        end(planStep, app.getString(R.string.activity_research_plan_done))
+        plan.plan.forEach { note(app.getString(R.string.activity_research_item, it), ActivityStatus.NOTE) }
+        _state.update { it.copy(researchPlan = plan.plan) }
+        if (cancelRequested) return ResearchOutcome("", emptyList())
+
+        // 2) Güvenilir kaynaklardan bilgi topla
+        updateWork(app.getString(R.string.notif_research_search), null)
+        val searchStep = begin(app.getString(R.string.activity_research_search), ActivityKind.RESEARCH)
+        val sources = mutableListOf<ResearchSource>()
+        for (q in plan.queries) {
+            if (cancelRequested) break
+            val found = runCatching { WebResearch.search(q, 3) }.getOrDefault(emptyList())
+            for (s in found) {
+                if (sources.size >= 6) break
+                if (sources.none { it.url == s.url && it.title == s.title }) sources.add(s)
+            }
+        }
+        if (sources.isEmpty()) {
+            end(searchStep, app.getString(R.string.activity_research_none), ActivityStatus.WARN)
+        } else {
+            end(searchStep, app.getString(R.string.activity_research_found, sources.size))
+            sources.take(4).forEach { note(app.getString(R.string.activity_research_source, it.title), ActivityStatus.NOTE) }
+        }
+        _state.update { it.copy(researchSources = sources) }
+
+        // 3) Kaynakları kısa notlara indir
+        var notesText = ""
+        if (sources.isNotEmpty() && !cancelRequested) {
+            updateWork(app.getString(R.string.notif_research_summary), null)
+            val sumStep = begin(app.getString(R.string.activity_research_summarize), ActivityKind.RESEARCH)
+            val joined = sources.joinToString("\n") { "- ${it.title}: ${it.snippet}" }
+            val res = call(
+                system = SlidePipeline.researchSummarySystem(),
+                user = SlidePipeline.researchSummaryUser(
+                    SlidePipeline.truncate(input, 200),
+                    SlidePipeline.truncate(joined, 1800),
+                ),
+                schema = "",
+                maxTokens = 220,
+                usage = usage,
+            )
+            val summary = res.text?.trim().orEmpty()
+            notesText = SlidePipeline.truncate(if (summary.isNotEmpty()) summary else joined, 700)
+            end(sumStep, app.getString(R.string.activity_research_summarized))
+        }
+
+        // 4) Konuya uygun fotoğraflar
+        var images: List<String> = emptyList()
+        if (!cancelRequested) {
+            updateWork(app.getString(R.string.notif_research_images), null)
+            val imgStep = begin(app.getString(R.string.activity_research_images), ActivityKind.RESEARCH)
+            val dir = File(app.filesDir, "research_images")
+            images = runCatching { WebResearch.downloadImages(plan.queries.take(2), dir, 3) }
+                .getOrDefault(emptyList())
+            if (images.isEmpty()) {
+                end(imgStep, app.getString(R.string.activity_research_images_none), ActivityStatus.NOTE)
+            } else {
+                end(imgStep, app.getString(R.string.activity_research_images_found, images.size))
+            }
+            _state.update { it.copy(researchImages = images) }
+        }
+        return ResearchOutcome(notesText, images)
+    }
+
+    /** Canlı izleme sayfası için pil/sıcaklık bilgisini tazeler. */
+    fun refreshHealth() {
+        _state.update { it.copy(thermal = DeviceHealth.read(app)) }
+    }
+
+    /** Kullanıcının seçtiği font dosyasını uygulama klasörüne kopyalar ve yazı tipini değiştirir. */
+    fun selectCustomFont(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val name = displayName(uri) ?: "font.ttf"
+                val ext = name.substringAfterLast('.', "ttf").lowercase().let { if (it == "otf") "otf" else "ttf" }
+                val dir = File(app.filesDir, "fonts").apply { mkdirs() }
+                dir.listFiles()?.forEach { it.delete() }
+                val target = File(dir, "custom.$ext")
+                val input = app.contentResolver.openInputStream(uri) ?: error("font open failed")
+                input.use { src -> target.outputStream().use { dst -> src.copyTo(dst) } }
+                if (target.length() <= 0L) error("empty font file")
+                AppSettingsStore.setCustomFont(target.absolutePath, name)
+                _state.update { it.copy(fontMessage = app.getString(R.string.font_loaded, name)) }
+            } catch (t: Throwable) {
+                _state.update {
+                    it.copy(fontMessage = app.getString(R.string.font_load_failed, t.message ?: t.javaClass.simpleName))
+                }
+            }
         }
     }
 
@@ -559,11 +749,13 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 slideCurrent = cp.slides.size,
                 slideTotal = cp.outline.items.size,
                 resume = cp,
+                researchImages = cp.slides.mapNotNull { it.image }.distinct(),
                 metrics = Metrics(threads = threads),
                 thermal = DeviceHealth.read(app),
             )
         }
         cancelRequested = false
+        lowBatteryNoted = false
         startWork(app.getString(R.string.notif_resuming))
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -574,7 +766,8 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                     ActivityStatus.NOTE,
                 )
                 val usage = Usage()
-                val produced = produceSlides(cp.outline, cp.notes, cp.slides, usage)
+                val images = _state.value.researchImages.ifEmpty { cp.slides.mapNotNull { it.image }.distinct() }
+                val produced = produceSlides(cp.outline, cp.notes, cp.slides, usage, images)
                 finishFrom(usage, produced)
             } catch (t: Throwable) {
                 failRun(t)
@@ -591,7 +784,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
 
     /** Modeli yükler ve başlangıç adımını yazar; başarısızsa çalışma durumunu kapatır. */
     private suspend fun prepareModel(uriStr: String, threads: Int): Boolean {
-        updateWork(app.getString(R.string.status_loading))
+        updateWork(app.getString(R.string.status_loading), null)
         val loadStep = begin(app.getString(R.string.activity_loading_model))
         if (!ensureModelLoaded(uriStr, threads)) {
             end(loadStep, app.getString(R.string.activity_model_failed), ActivityStatus.WARN)
@@ -650,8 +843,8 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
             .setAction(action)
             .putExtra(WorkNotificationService.EXTRA_TITLE, app.getString(R.string.app_name))
 
-    private fun startWork(text: String) {
-        WorkNotificationService.setLatestText(text)
+    private fun startWork(text: String, progress: Int? = null) {
+        WorkNotificationService.setLatestText(text, progress)
         workActive = true
         try {
             app.startForegroundService(workIntent(WorkNotificationService.ACTION_START))
@@ -661,9 +854,9 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    private fun updateWork(text: String) {
+    private fun updateWork(text: String, progress: Int? = null) {
         if (!workActive) return
-        WorkNotificationService.setLatestText(text)
+        WorkNotificationService.setLatestText(text, progress)
         try {
             app.startService(workIntent(WorkNotificationService.ACTION_UPDATE))
         } catch (_: Exception) {
@@ -722,9 +915,9 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         return true
     }
 
-    private suspend fun generateOutline(input: String, usage: Usage): Outline =
+    private suspend fun generateOutline(input: String, usage: Usage, lang: String): Outline =
         generateWithRetry(
-            system = SlidePipeline.outlineSystem(),
+            system = AgentPrompts.plannerSystem(lang),
             user = SlidePipeline.outlineUser(input),
             schema = SlideSchemas.OUTLINE,
             maxTokens = SlidePipeline.OUTLINE_TOKENS,
@@ -739,18 +932,20 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         index: Int,
         previousTitles: List<String>,
         usage: Usage,
+        lang: String = AgentPrompts.outputLanguage(input),
     ): Slide {
         val item = outline.items[index]
         val number = index + 1
         val notes = SlidePipeline.truncate(input, 1400)
         return generateWithRetry(
-            system = SlidePipeline.slideSystem(),
+            system = AgentPrompts.writerSystem(lang),
             user = SlidePipeline.slideUser(outline.title, outline, index, notes, previousTitles),
             schema = SlideSchemas.SLIDE,
             maxTokens = SlidePipeline.SLIDE_TOKENS,
             usage = usage,
             fallback = { SlidePipeline.fallbackSlide(item, number, input) },
-            parse = { SlidePipeline.parseSlide(it, number) },
+            // Yazar layout'u değiştiremez; düzen taslaktan gelir.
+            parse = { raw -> SlidePipeline.parseSlide(raw, number)?.copy(layout = item.layout) },
         )
     }
 
@@ -784,6 +979,26 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         usage.fallbacks++
         _state.update { it.copy(metrics = it.metrics.copy(fallbacks = usage.fallbacks)) }
         return fallback()
+    }
+
+    /** Ajan açık mı; Orkestratör her zaman açık, Animasyon ana anahtara bağlı. */
+    private fun agentOn(id: AgentId): Boolean = AppSettingsStore.settings.value.agentOn(id)
+
+    /** Bir ajan çalışmasını ölçüme ekler: süre, token, RAM ve başarı sayısı. */
+    private fun recordAgent(id: AgentId, ms: Long, tokens: Int, ok: Boolean) {
+        val prev = _state.value.agentMetrics[id] ?: AgentMetric(id)
+        val rt = Runtime.getRuntime()
+        val usedMb = ((rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)).toInt()
+        val next = prev.copy(
+            calls = prev.calls + 1,
+            ms = prev.ms + ms,
+            tokens = prev.tokens + tokens,
+            ok = prev.ok + if (ok) 1 else 0,
+            fail = prev.fail + if (ok) 0 else 1,
+            peakRamMb = maxOf(prev.peakRamMb, usedMb),
+            lastMs = ms,
+        )
+        _state.update { it.copy(agentMetrics = it.agentMetrics + (id to next)) }
     }
 
     private data class CallResult(val text: String?, val cancelled: Boolean)
@@ -857,6 +1072,9 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 slideCurrent = slides.size,
                 liveOutput = "",
                 resume = if (phase == Phase.CANCELLED) it.resume else null,
+                editorOpen = if (phase == Phase.DONE && slides.isNotEmpty()) true else it.editorOpen,
+                regeneratingIndex = null,
+                aiBusyLabel = null,
                 metrics = it.metrics.copy(retries = usage.retries, fallbacks = usage.fallbacks),
                 thermal = DeviceHealth.read(app),
             )
@@ -889,7 +1107,176 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    /** Önizleme ve düzenleme sayfasını açar. */
+    fun openEditor() {
+        if (_state.value.slides.isNotEmpty()) _state.update { it.copy(editorOpen = true) }
+    }
+
+    /** Önizleme ve düzenleme sayfasını kapatır. */
+    fun closeEditor() {
+        _state.update { it.copy(editorOpen = false) }
+    }
+
     // ---- Slayt düzenleme ----
+
+    /** Elle yeni slayt ekler; slayt listenin sonuna eklenir. */
+    fun addSlide(title: String, bullets: List<String>, highlight: String) {
+        val s = _state.value
+        if (busy()) return
+        val cleanBullets = bullets.map { it.trim() }.filter { it.isNotEmpty() }.take(6)
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty() || cleanBullets.isEmpty()) return
+        val added = Slide(
+            number = s.slides.size + 1,
+            title = cleanTitle,
+            bullets = cleanBullets,
+            highlight = highlight.trim(),
+            layout = SlideLayout.MADDE_LISTESI,
+        )
+        setSlides(s.slides + added)
+        note(app.getString(R.string.slide_added, s.slides.size + 1, added.title), ActivityStatus.NOTE)
+    }
+
+    /** Seçili slaytı AI ile kullanıcı isteğine göre yeniden yazar. */
+    fun aiEditSlide(index: Int, instruction: String) {
+        val s = _state.value
+        val uriStr = s.modelUri ?: return
+        val request = instruction.trim()
+        if (request.isEmpty() || s.running || s.regeneratingIndex != null || _chat.value.running || s.download != null) return
+        val slides = s.slides
+        val old = slides.getOrNull(index) ?: return
+        if (!agentOn(AgentId.WRITER)) {
+            note(app.getString(R.string.agent_writer_off), ActivityStatus.WARN)
+            return
+        }
+        val title = s.presentationTitle ?: old.title
+        val notes = SlidePipeline.truncate(lastNotes.ifBlank { s.input }, 900)
+        val threads = threads()
+        val step = begin(app.getString(R.string.activity_ai_edit, index + 1), ActivityKind.SLIDE)
+        _state.update {
+            it.copy(
+                regeneratingIndex = index,
+                aiBusyLabel = app.getString(R.string.ai_busy_edit),
+                exportMessage = null,
+                errorDetail = null,
+            )
+        }
+        cancelRequested = false
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (!ensureModelLoaded(uriStr, threads)) {
+                    end(step, app.getString(R.string.activity_model_failed), ActivityStatus.WARN)
+                    _state.update { it.copy(regeneratingIndex = null, aiBusyLabel = null) }
+                    return@launch
+                }
+                val usage = Usage()
+                val fresh = generateWithRetry(
+                    system = AgentPrompts.writerSystem(AgentPrompts.outputLanguage(request)),
+                    user = SlidePipeline.editUser(title, old, request, notes),
+                    schema = SlideSchemas.SLIDE,
+                    maxTokens = SlidePipeline.SLIDE_TOKENS,
+                    usage = usage,
+                    fallback = { old },
+                    parse = { SlidePipeline.parseSlide(it, index + 1)?.copy(layout = old.layout) },
+                )
+                val current = _state.value.slides
+                when {
+                    cancelRequested ->
+                        end(step, app.getString(R.string.activity_ai_edit_cancelled, index + 1), ActivityStatus.NOTE)
+                    usage.fallbacks > 0 ->
+                        end(step, app.getString(R.string.activity_ai_edit_failed), ActivityStatus.WARN)
+                    else -> {
+                        if (index in current.indices) {
+                            setSlides(current.toMutableList().also { it[index] = fresh.copy(number = index + 1, image = old.image) })
+                        }
+                        end(step, app.getString(R.string.activity_ai_edited, index + 1, fresh.title))
+                    }
+                }
+                _state.update { it.copy(regeneratingIndex = null, aiBusyLabel = null, liveOutput = "") }
+            } catch (t: Throwable) {
+                end(step, app.getString(R.string.activity_error, t.message ?: t.javaClass.simpleName), ActivityStatus.WARN)
+                _state.update {
+                    it.copy(
+                        regeneratingIndex = null,
+                        aiBusyLabel = null,
+                        liveOutput = "",
+                        errorDetail = t.message ?: t.javaClass.simpleName,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Verilen konu hakkında AI ile yeni slayt yazar ve listenin sonuna ekler. */
+    fun aiAddSlide(topic: String) {
+        val s = _state.value
+        val uriStr = s.modelUri ?: return
+        val subject = topic.trim()
+        if (subject.isEmpty() || s.running || s.regeneratingIndex != null || _chat.value.running || s.download != null) return
+        if (!agentOn(AgentId.WRITER)) {
+            note(app.getString(R.string.agent_writer_off), ActivityStatus.WARN)
+            return
+        }
+        val slides = s.slides
+        val number = slides.size + 1
+        val title = s.presentationTitle ?: subject
+        val notes = SlidePipeline.truncate(lastNotes.ifBlank { s.input }, 900)
+        val threads = threads()
+        val step = begin(app.getString(R.string.activity_ai_add, subject), ActivityKind.SLIDE)
+        _state.update {
+            it.copy(
+                regeneratingIndex = slides.size,
+                aiBusyLabel = app.getString(R.string.ai_busy_add),
+                exportMessage = null,
+                errorDetail = null,
+            )
+        }
+        cancelRequested = false
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (!ensureModelLoaded(uriStr, threads)) {
+                    end(step, app.getString(R.string.activity_model_failed), ActivityStatus.WARN)
+                    _state.update { it.copy(regeneratingIndex = null, aiBusyLabel = null) }
+                    return@launch
+                }
+                val usage = Usage()
+                val fresh: Slide? = generateWithRetry<Slide?>(
+                    system = AgentPrompts.writerSystem(AgentPrompts.outputLanguage(subject)),
+                    user = SlidePipeline.newSlideUser(title, slides.map { it.title }, subject) + "\n" + notes.takeIf { it.isNotBlank() }?.let { "Notes:\n$it\n" }.orEmpty(),
+                    schema = SlideSchemas.SLIDE,
+                    maxTokens = SlidePipeline.SLIDE_TOKENS,
+                    usage = usage,
+                    fallback = { null },
+                    parse = { SlidePipeline.parseSlide(it, number) },
+                )
+                when {
+                    cancelRequested ->
+                        end(step, app.getString(R.string.activity_ai_edit_cancelled, number), ActivityStatus.NOTE)
+                    fresh == null ->
+                        end(step, app.getString(R.string.activity_ai_add_failed), ActivityStatus.WARN)
+                    else -> {
+                        val current = _state.value.slides
+                        val added = fresh.copy(number = current.size + 1)
+                        setSlides(current + added)
+                        end(step, app.getString(R.string.activity_ai_added, added.number, added.title))
+                    }
+                }
+                _state.update { it.copy(regeneratingIndex = null, aiBusyLabel = null, liveOutput = "") }
+            } catch (t: Throwable) {
+                end(step, app.getString(R.string.activity_error, t.message ?: t.javaClass.simpleName), ActivityStatus.WARN)
+                _state.update {
+                    it.copy(
+                        regeneratingIndex = null,
+                        aiBusyLabel = null,
+                        liveOutput = "",
+                        errorDetail = t.message ?: t.javaClass.simpleName,
+                    )
+                }
+            }
+        }
+    }
 
     /** Slaytın metnini değiştirir; sayfalar yeniden yerleştirilir. */
     fun editSlide(index: Int, title: String, bullets: List<String>, highlight: String) {
@@ -943,6 +1330,10 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
         if (s.running || s.regeneratingIndex != null || _chat.value.running || s.download != null) return
         val slides = s.slides
         val old = slides.getOrNull(index) ?: return
+        if (!agentOn(AgentId.WRITER)) {
+            note(app.getString(R.string.agent_writer_off), ActivityStatus.WARN)
+            return
+        }
         val outline = Outline(
             title = s.presentationTitle ?: old.title,
             items = slides.map { OutlineItem(it.title, it.layout) },
@@ -963,13 +1354,13 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                 val usage = Usage()
                 val others = slides.mapIndexedNotNull { i, sl -> if (i == index) null else sl.title }
                 val fresh = generateWithRetry(
-                    system = SlidePipeline.slideSystem(),
+                    system = AgentPrompts.writerSystem(AgentPrompts.outputLanguage(notes)),
                     user = SlidePipeline.slideUser(outline.title, outline, index, notes, others),
                     schema = SlideSchemas.SLIDE,
                     maxTokens = SlidePipeline.SLIDE_TOKENS,
                     usage = usage,
                     fallback = { old },
-                    parse = { SlidePipeline.parseSlide(it, index + 1) },
+                    parse = { SlidePipeline.parseSlide(it, index + 1)?.copy(layout = old.layout) },
                 )
                 val current = _state.value.slides
                 when {
@@ -979,7 +1370,7 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
                         end(step, app.getString(R.string.activity_slide_regen_failed, index + 1), ActivityStatus.WARN)
                     else -> {
                         if (index in current.indices) {
-                            setSlides(current.toMutableList().also { it[index] = fresh.copy(number = index + 1) })
+                            setSlides(current.toMutableList().also { it[index] = fresh.copy(number = index + 1, image = old.image) })
                         }
                         end(step, app.getString(R.string.activity_slide_regenerated, index + 1, fresh.title))
                     }
@@ -1044,7 +1435,8 @@ class PresentationViewModel(application: Application) : AndroidViewModel(applica
     fun sendChat() {
         val text = _chat.value.input.trim()
         val uriStr = _state.value.modelUri
-        if (text.isEmpty() || _chat.value.running || _state.value.running || _state.value.download != null) return
+        val st = _state.value
+        if (text.isEmpty() || _chat.value.running || st.running || st.regeneratingIndex != null || st.download != null) return
         if (uriStr == null) {
             _chat.update { it.copy(errorDetail = "model seçilmedi") }
             return
@@ -1204,7 +1596,12 @@ private fun PresentationUiState.clearedRun(): PresentationUiState = copy(
     exporting = false,
     exportMessage = null,
     regeneratingIndex = null,
+    editorOpen = false,
+    aiBusyLabel = null,
     resume = null,
     activity = emptyList(),
     metrics = Metrics(),
+    researchPlan = emptyList(),
+    researchSources = emptyList(),
+    researchImages = emptyList(),
 )

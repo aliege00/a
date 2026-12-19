@@ -19,6 +19,10 @@ data class Slide(
     val bullets: List<String>,
     val highlight: String,
     val layout: SlideLayout,
+    /** İnternetten indirilen fotoğrafın yerel dosya yolu; yoksa null. */
+    val image: String? = null,
+    /** Konuşmacı notu; yoksa boş. */
+    val notes: String = "",
 )
 
 data class OutlineItem(val title: String, val layout: SlideLayout)
